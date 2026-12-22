@@ -1,38 +1,96 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Book an appointment</title>
+<link rel="stylesheet" href="/fonts.css">
 <style>
-:root{--bg:#FAF5EF;--surface:#fff;--ink:#33222A;--ink2:#6E5A63;--muted:#9A8590;--plum:#6E2447;--plum2:#8A2F5B;--rose:#C2547C;--blush:#F9E8EE;--gold:#B07F3C;--green:#2E7D5B;--greenbg:#E2F2E9;--red:#B23A48;--line:#EFE0D6;--line2:#E5D2C4;--serif:Georgia,'Times New Roman',serif}
+:root{--bg:#FAF5EF;--surface:#fff;--ink:#33222A;--ink2:#6E5A63;--muted:#9A8590;--plum:#6E2447;--plum2:#8A2F5B;--rose:#C2547C;--blush:#F9E8EE;--gold:#B07F3C;--green:#2E7D5B;--greenbg:#E2F2E9;--red:#B23A48;--line:#EFE0D6;--line2:#E5D2C4;--font:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(760px 420px at 90% -10%,#F3D9E3,transparent 60%),radial-gradient(620px 420px at -10% 110%,#FBF0DC,transparent 55%),var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:16px;line-height:1.55}
 main{max-width:640px;margin:auto;padding:44px 18px 70px}
-.eyebrow{font-size:12px;font-weight:750;letter-spacing:.16em;text-transform:uppercase;color:var(--rose);margin:0 0 8px}
-h1{font-family:var(--serif);font-size:38px;line-height:1.15;font-weight:600;color:var(--plum);margin:0 0 8px}
-.sub{color:var(--ink2);line-height:1.65;margin:0 0 24px;font-size:16.5px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--rose);margin:0 0 8px}
+h1{font-family:var(--font);font-size:38px;line-height:1.15;font-weight:600;color:var(--plum);margin:0 0 8px}
+.sub{color:var(--ink2);line-height:1.65;margin:0 0 24px;font-size:16px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:24px;margin-bottom:16px;box-shadow:0 1px 2px rgba(80,40,60,.05),0 14px 34px -22px rgba(80,40,60,.35)}
-h2{font-family:var(--serif);font-size:20px;font-weight:600;margin:0 0 14px}
+h2{font-family:var(--font);font-size:20px;font-weight:600;margin:0 0 14px}
 .note{color:var(--ink2);font-size:14px;line-height:1.65}
 .opts{display:grid;grid-template-columns:1fr 1fr;gap:11px}
-.opt{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:15px;padding:15px;text-align:left;cursor:pointer;font-size:15.5px;font-family:inherit;transition:all .15s}
+.opt{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:15px;padding:15px;text-align:left;cursor:pointer;font-size:15px;font-family:inherit;transition:all .15s}
 .opt:hover{border-color:var(--rose)}
 .opt b{display:block;font-size:16px}
-.opt span{color:var(--ink2);font-size:13.5px}
+.opt span{color:var(--ink2);font-size:13px}
 .opt.on{border-color:var(--plum2);background:var(--blush);box-shadow:0 0 0 3px var(--blush)}
 .slots{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.slot{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:14px 6px;font-size:15.5px;font-weight:700;cursor:pointer;font-family:inherit;transition:all .15s}
+.slot{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:14px 6px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;transition:all .15s}
 .slot:hover{border-color:var(--rose)}
 .slot.on{background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border-color:transparent}
-label{font-size:14px;font-weight:650;color:var(--ink2);display:block;margin-bottom:14px}
+label{font-size:14px;font-weight:600;color:var(--ink2);display:block;margin-bottom:14px}
 input[type=text],input[type=tel],input[type=date],input[type=time],select{width:100%;margin-top:7px;background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:13px 14px;font-size:16px;font-family:inherit}
 input:focus,select:focus{outline:0;border-color:var(--rose);box-shadow:0 0 0 4px var(--blush);background:#fff}
-.check{display:flex;gap:11px;align-items:flex-start;color:var(--ink);font-size:14.5px;line-height:1.55;font-weight:500}
+.check{display:flex;gap:11px;align-items:flex-start;color:var(--ink);font-size:15px;line-height:1.55;font-weight:400}
 .check input{width:21px;height:21px;margin-top:2px;flex:none;accent-color:var(--plum2)}
-.btn{width:100%;background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border:0;border-radius:15px;padding:17px;font-size:17px;font-weight:750;cursor:pointer;font-family:inherit;box-shadow:0 14px 26px -14px rgba(110,36,71,.75)}
+.btn{width:100%;background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border:0;border-radius:15px;padding:17px;font-size:17px;font-weight:700;cursor:pointer;font-family:inherit;box-shadow:0 14px 26px -14px rgba(110,36,71,.75)}
 .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
-.err{color:var(--red);font-weight:650;line-height:1.55}
+.err{color:var(--red);font-weight:600;line-height:1.55}
 .ok{border-color:#BFE3D2;background:var(--greenbg)}
 .ok h2{color:var(--green);font-size:23px}
 @media(max-width:520px){main{padding:30px 14px 60px}h1{font-size:31px}.opts{grid-template-columns:1fr}.card{padding:19px}}
+
+/* ---------- v2.1: typography + bố cục khoa học ---------- */
+:root{--font:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
+body{font-family:var(--font);font-size:15px;line-height:1.6;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font-family:var(--font)}
+.brand b,#pageTitle,.card h2,h2,.kpi b,.hero .big,.hero-side b,.auth-hero h1,.auth-hero .mark,.brand .mark{font-family:var(--font)}
+#pageTitle{font-size:24px;font-weight:700;letter-spacing:-.01em}
+.card h2,h2{font-size:18px;font-weight:700;letter-spacing:-.01em}
+.card{padding:24px;margin-bottom:16px}
+main{padding:24px 32px 64px}
+.note{font-size:13px;line-height:1.6}
+.kpi b{font-size:26px;font-weight:700}
+.kpi span{font-size:13px}
+.hero{padding:24px;margin-bottom:16px;gap:24px}
+.hero .big{font-size:52px;font-weight:700;letter-spacing:-.02em}
+.hero .lbl{font-size:13px;letter-spacing:.08em}
+.hero-side b{font-size:16px;font-weight:700}
+.quick{margin-bottom:16px}
+.quick button{min-height:48px}
+.btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600}
+.btn.small{min-height:36px;font-size:13px}
+.pill{font-size:13px;font-weight:600}
+table{font-size:15px}
+th{font-size:13px;font-weight:700;letter-spacing:.04em;padding:8px 12px}
+td{padding:12px}
+td.r,th.r{text-align:right}
+label{font-size:13px;font-weight:600}
+input,select,textarea{font-size:16px}
+.grid{gap:16px;margin-bottom:16px}
+.grid .card{height:100%}
+.two{gap:16px}
+.alert{font-size:15px;padding:16px;margin:8px 0}
+.msg,.bubble{font-size:15px}
+.auth-hero h1{font-size:36px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
+.auth-hero p{font-size:16px}
+.brand b{font-size:19px;font-weight:700}
+#tabs button,.drawer-nav button{font-size:15px;font-weight:600;min-height:44px}
+.navgroup{font-size:13px;letter-spacing:.08em}
+/* Hàng chỉ số phụ gọn trên Tổng quan (thay 8 thẻ KPI rối mắt) */
+.statstrip{display:flex;flex-wrap:wrap;gap:0;padding:8px 24px;margin-bottom:16px}
+.statstrip .stat{display:flex;align-items:baseline;gap:8px;padding:10px 20px 10px 0;margin-right:20px;border:0;background:none;cursor:pointer;text-align:left;font-size:13px;color:var(--ink2)}
+.statstrip .stat b{font-size:18px;font-weight:700;color:var(--plum);white-space:nowrap}
+.statstrip .stat:hover span{text-decoration:underline}
+@media(max-width:860px){
+ main{padding:16px 16px 112px}
+ #pageTitle{font-size:20px}
+ .card{padding:16px}
+ .hero{padding:20px}
+ .hero .big{font-size:42px}
+ .statstrip{padding:8px 16px}
+ .statstrip .stat{padding:8px 14px 8px 0;margin-right:14px}
+ .auth-hero h1{font-size:28px}
+}
+h1{font-size:32px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
+.eyebrow{font-size:13px;letter-spacing:.08em}
+.btn{font-size:16px;min-height:52px}
+@media(max-width:520px){h1{font-size:28px}}
 </style></head><body><main>
 <p class="eyebrow">Book online · No account needed</p><h1 id="salonName">Book an appointment</h1>
 <p class="sub" id="salonSub">Pick a service, a technician and a time. It takes under a minute.</p>

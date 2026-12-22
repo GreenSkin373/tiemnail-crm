@@ -811,7 +811,7 @@ function leakAudit(salonId) {
     }
   }
   const emptyHours = Math.max(0, capacityHours - bookedHours);
-  const chairHourValue = avgTicket; // giả định 1 ghế-giờ ≈ 1 ticket trung bình
+  const chairHourValue = avgTicket; // giả định 1 ghế-giờ ≈ 1 hóa đơn trung bình
   const customers = db.prepare("SELECT * FROM customers WHERE salon_id=?").all(salonId)
     .map(c => ({ ...c, last_visit_days: lastVisitDays(c) }));
   const lapsed = customers.filter(c => c.last_visit_days >= 45);
@@ -827,13 +827,13 @@ function leakAudit(salonId) {
       detail: `${emptyHours.toFixed(1)} ghế-giờ trống trên ${capacityHours.toFixed(0)} ghế-giờ có thợ`,
       gross_usd: Math.round(emptyHours * chairHourValue),
       realistic_usd: Math.round(emptyHours * chairHourValue * 0.1),
-      assumption: "Lấp được 10% ghế trống bằng đặt online + tin kéo khách giờ thấp điểm; 1 ghế-giờ ≈ 1 ticket trung bình.",
+      assumption: "Lấp được 10% ghế trống bằng đặt online + tin kéo khách giờ thấp điểm; 1 ghế-giờ ≈ 1 hóa đơn trung bình.",
       action_tab: "online", action_label: "Bật đặt lịch online + in QR" },
     { key: "lapsed", title: "Khách lặn quá 45 ngày chưa quay lại",
       detail: `${lapsed.length} khách lặn, ${lapsedOptIn.length} khách đã đồng ý nhận tin`,
       gross_usd: Math.round(lapsedOptIn.length * avgTicket),
       realistic_usd: Math.round(lapsedOptIn.length * avgTicket * 0.2),
-      assumption: "20% khách lặn được nhắn quay lại trong tháng đầu; mỗi khách 1 ticket trung bình.",
+      assumption: "20% khách lặn được nhắn quay lại trong tháng đầu; mỗi khách 1 hóa đơn trung bình.",
       action_tab: "winback", action_label: "Kéo khách lặn" },
     { key: "noshow", title: "No-show 30 ngày qua + lịch chưa xác nhận",
       detail: `${noshow30} no-show trong 30 ngày, ${unconfirmed} lịch sắp tới chưa xác nhận`,
@@ -1320,7 +1320,7 @@ function salonState(salonId, role) {
     free_techs: freeTechs, rebook_due: rebookDue, alerts,
     popular_service_ids: popularServiceIds,
     payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets), v11, marketing: mkt,
-    sample_note: liveTickets.length < 10 ? "Dữ liệu còn ít ("+liveTickets.length+" bill) — số so sánh chỉ để tham khảo." : "",
+    sample_note: liveTickets.length < 10 ? "Dữ liệu còn ít ("+liveTickets.length+" hóa đơn) — số so sánh chỉ để tham khảo." : "",
   };
   if (role === "tech") { delete state.owner_home; } else state.payroll = payroll; // thợ không xem lương người khác
   return state;
@@ -1350,7 +1350,7 @@ function loginFailed(key) {
 function waitlistConfirmPage(token) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Claim your spot</title>
-<style>body{margin:0;font-family:system-ui,sans-serif;background:#16101a;color:#f7eef5}
+<style>body{margin:0;font-family:'Be Vietnam Pro',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:#16101a;color:#f7eef5}
 main{max-width:520px;margin:auto;padding:26px 16px}.card{background:#241627;border:1px solid #4a2c4d;border-radius:16px;padding:20px}
 .btn{width:100%;background:#ff7eb6;color:#2a0f20;border:0;border-radius:13px;padding:16px;font-size:17px;font-weight:800;cursor:pointer;margin-top:10px}
 .btn.ghost{background:#2e1b31;color:#f7eef5;border:1px solid #4a2c4d}.note{color:#c9aec4;line-height:1.6}.err{color:#ff8a8a;font-weight:700}</style></head>
@@ -1392,7 +1392,19 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "2.0.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "2.1.0" });
+    // --- v2.1: font Be Vietnam Pro nhúng trong repo (OFL), không phụ thuộc mạng ngoài ---
+    if (p === "/fonts.css" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff" });
+      return res.end(fs.readFileSync(path.join(__dirname, "public", "fonts.css")));
+    }
+    const fontFile = p.match(/^\/fonts\/(bvp-(?:400|600|700)-(?:vietnamese|latin)\.woff2)$/);
+    if (fontFile && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff" });
+      return res.end(fs.readFileSync(path.join(__dirname, "public", "fonts", fontFile[1])));
+    }
     // --- v0.9: trang đặt lịch online công khai (tiếng Anh cho khách cuối) ---
     if (/^\/(api\/)?book\/[^/]+$/.test(p)) {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });

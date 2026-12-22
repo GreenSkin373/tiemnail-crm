@@ -1,5 +1,16 @@
 # TiệmNail CRM — bản demo tạm trên Vercel
 
+## v2.1.0 — Typography + trình bày khoa học (22/12/2026)
+
+User phán giao diện v2.0 tạm được nhưng text lỗi font, rối mắt. Sửa triệt để lớp trình bày, giữ nguyên backend/API/tính năng:
+
+- **Một họ chữ duy nhất Be Vietnam Pro** (400/600/700, subset tiếng Việt + latin, giấy phép OFL trong `public/fonts/OFL.txt`) nhúng thẳng trong repo, không phụ thuộc mạng ngoài. Bỏ hẳn font serif Georgia lỗi dấu tiếng Việt ở tiêu đề/số tiền. Số tiền/số liệu dùng tabular numbers thẳng cột.
+- **Thang chữ 4 cỡ chính:** 24 tiêu đề trang, 18 tiêu đề thẻ, 15 nội dung, 13 chú thích; trọng lượng chỉ 400/600/700; không chữ nội dung dưới 13px.
+- **Tổng quan bớt rối:** bỏ 8 thẻ KPI số 0 ngang hàng, thay bằng một hàng chỉ số phụ gọn và ẩn số 0; còn 3 khối chính Tiền hôm nay + ghế, Việc cần xử lý, Lịch hôm nay + lương thợ. Thẻ KPI số 0 ở Tiền bị rò/Marketing cũng ẩn.
+- **Chuẩn sạch, khoảng trắng rộng:** thanh bên sáng, màu nhấn đỏ mận tiết chế, thẻ mềm, điều hướng gọn, chữ to cho chủ tiệm lớn tuổi.
+- **Đối chiếu độ đầy đủ kiểu phần mềm nail chuyên dụng:** thêm trình bày từ API hiện có — thứ tự turn tiếp theo đánh số ở tab Walk-in, lịch hôm nay theo cột từng thợ ở tab Lịch hẹn, in phiếu lương từng thợ liệt kê từng hóa đơn/ăn chia/tip ở tab Tính tiền. Mảnh cần backend mới (chưa làm, không hứa): thẻ quà tặng, tích điểm, gói/thành viên, cà thẻ + chia thanh toán, hóa đơn nhiều dịch vụ/nhiều thợ, bán lẻ + kho, chốt két cuối ngày, màn hình nhân viên 4 ngôn ngữ, turn nửa/không tính theo dịch vụ.
+- Ảnh chụp kiểm chứng desktop + điện thoại ở `screenshots-v2-1/`. Kiểm tra tự động 196/196 (thêm test font nhúng + không còn serif).
+
 ## v2.0.0 — Thiết kế lại toàn bộ giao diện (22/12/2026)
 
 Frontend mới chuẩn thương mại: nền ngà ấm, đỏ mận/hồng phấn, thanh bên điều hướng theo nhóm Vận hành/Khách hàng/Quản lý, màn hình Tổng quan doanh thu hôm nay thật to + ghế bận/trống trực quan, điện thoại có thanh nút dưới + menu Thêm, trang đăng nhập và đặt lịch online thiết kế lại. Backend/API/dữ liệu giữ nguyên v1.2, không mất tính năng. Ảnh chụp kiểm chứng ở thư mục `screenshots-v2/` cạnh gói này.
