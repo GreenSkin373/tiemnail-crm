@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const PORT = process.env.PORT || 8787;
-const DB_PATH = process.env.DB_PATH || (process.env.VERCEL ? "/tmp/tiemnail-demo.db" : path.join(__dirname, "tiemnail.db"));
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, "tiemnail.db");
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
 
@@ -56,6 +56,12 @@ addColumn("messages", "dedupe_key", "dedupe_key TEXT");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedupe ON messages(dedupe_key) WHERE dedupe_key IS NOT NULL");
 db.exec("CREATE INDEX IF NOT EXISTS idx_appt_starts ON appointments(salon_id, starts_at)");
 addColumn("users", "active", "active INTEGER NOT NULL DEFAULT 1");
+// v0.7: lịch sử khách thật, hủy bill, reset turn theo ngày của tiệm
+addColumn("customers", "last_visit_at", "last_visit_at INTEGER");
+addColumn("tickets", "customer_id", "customer_id TEXT DEFAULT ''");
+addColumn("tickets", "voided_at", "voided_at TEXT");
+addColumn("tickets", "void_reason", "void_reason TEXT DEFAULT ''");
+addColumn("techs", "turns_date", "turns_date TEXT DEFAULT ''");
 db.exec("CREATE INDEX IF NOT EXISTS idx_audit_salon ON audit_log(salon_id, created_at DESC)");
 
 const id = (p) => p + crypto.randomBytes(8).toString("hex");
@@ -98,7 +104,7 @@ function seedSalon(salonId) {
 
 // Demo salon on first boot so the owner can log in immediately. Change/disable in production.
 const SEED_DEMO = process.env.SEED_DEMO === "true" || !!process.env.VERCEL || (process.env.NODE_ENV !== "production" && process.env.SEED_DEMO !== "false");
-if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lotus.example")) {
+if (SEED_DEMO && !db.prepare("SELECT COUNT(*) c FROM users").get().c) {
   const salonId = id("sal_");
   db.prepare("INSERT INTO salons(id,name,timezone,created_at) VALUES(?,?,?,?)").run(salonId, "Lotus Nail Spa (demo)", "America/Chicago", now());
   db.prepare("INSERT INTO users(id,salon_id,name,email,pass_hash,role,created_at) VALUES(?,?,?,?,?,?,?)").run(
@@ -113,7 +119,7 @@ if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lo
     ["Trang", ["Gel manicure", "Classic manicure", "Deluxe pedicure", "Nail art add-on"], 55, 1, "free"],
     ["Hana", ["Gel manicure", "Deluxe pedicure", "Classic manicure"], 50, 0, "free"],
   ]) { const tid = id("tech_"); techs[name] = tid; techIns.run(tid, salonId, name, JSON.stringify(skills.map(s => svc[s])), split, turns, status); }
-  const custIns = db.prepare("INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note) VALUES(?,?,?,?,?,?,?,?,?,?)");
+  const custIns = db.prepare("INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note,last_visit_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
   const custs = {};
   for (const [name, phone, pref, last, visits, spent, opt, note] of [
     ["Sarah Miller", "(713) 555-0142", "Anna", 19, 14, 868, 1, "Thích almond, màu nude"],
@@ -121,7 +127,7 @@ if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lo
     ["Emily Johnson", "(281) 555-0117", "Mai", 8, 22, 1540, 1, "Full set dài, tip tốt"],
     ["Amanda Lee", "(346) 555-0163", "", 67, 4, 210, 0, "Chưa đồng ý nhận tin marketing"],
     ["Nicole Garcia", "(832) 555-0175", "Anna", 45, 7, 455, 1, "Fill mỗi 3 tuần"],
-  ]) { const cid = id("cus_"); custs[name] = cid; custIns.run(cid, salonId, name, phone, techs[pref] || "", last, visits, spent, opt, note); }
+  ]) { const cid = id("cus_"); custs[name] = cid; custIns.run(cid, salonId, name, phone, techs[pref] || "", last, visits, spent, opt, note, Date.now() - last * 86400000); }
   const apptIns = db.prepare("INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
   const t1 = Date.now() + 23 * 3600 * 1000, t2 = Date.now() + 49 * 3600 * 1000;
   apptIns.run(id("appt_"), salonId, custs["Sarah Miller"], "", svc["Acrylic fill"], techs["Anna"], fmtWhen(t1, "America/Chicago"), t1, t1 + 60 * 60000, "confirmed", 15, now());
@@ -166,6 +172,20 @@ function validTimezone(tz) {
 function fmtWhen(ms, tz) {
   return new Intl.DateTimeFormat("en-US", { timeZone: tz || "America/Chicago", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
 }
+function salonDateStr(tz, ms = Date.now()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+}
+// Turn chỉ tính trong ngày của tiệm: sang ngày mới (giờ tiệm) tự reset về 0.
+function ensureTurnDay(salonId) {
+  const salon = db.prepare("SELECT timezone FROM salons WHERE id=?").get(salonId);
+  const today = salonDateStr(salon?.timezone);
+  db.prepare("UPDATE techs SET turns_today=0, turns_date=? WHERE salon_id=? AND turns_date<>?").run(today, salonId, today);
+  return today;
+}
+function lastVisitDays(c) {
+  if (c.last_visit_at) return Math.max(0, Math.floor((Date.now() - c.last_visit_at) / 86400000));
+  return c.last_visit_days || 0;
+}
 function queueMessage(salonId, customerId, toName, kind, body, dedupeKey) {
   const r = db.prepare(`INSERT OR IGNORE INTO messages(id,salon_id,customer_id,to_name,kind,body,status,dedupe_key,created_at)
     VALUES(?,?,?,?,?,?,'queued',?,?)`).run(id("msg_"), salonId, customerId || "", toName, kind, body, dedupeKey || null, now());
@@ -208,17 +228,23 @@ function runReminders(nowMs = Date.now()) {
 setInterval(() => { try { runReminders(); } catch (e) { console.error("reminder engine", e); } }, 60 * 1000);
 
 function salonState(salonId, role) {
+  const todayStr = ensureTurnDay(salonId);
   const q = (sql) => db.prepare(sql).all(salonId);
   const services = q("SELECT * FROM services WHERE salon_id=? ORDER BY price DESC");
   const techs = q("SELECT * FROM techs WHERE salon_id=? ORDER BY name").map(t => ({ ...t, skills: JSON.parse(t.skills) }));
-  const customers = q("SELECT * FROM customers WHERE salon_id=? ORDER BY last_visit_days DESC");
+  const customers = q("SELECT * FROM customers WHERE salon_id=?")
+    .map(c => ({ ...c, last_visit_days: lastVisitDays(c) }))
+    .sort((a, b) => b.last_visit_days - a.last_visit_days);
   const appointments = q("SELECT * FROM appointments WHERE salon_id=? ORDER BY COALESCE(starts_at, 9999999999999) ASC");
   const queue = q("SELECT * FROM queue WHERE salon_id=? ORDER BY created_at ASC")
     .map(x => ({ ...x, wait_mins: Math.max(0, Math.round((Date.now() - x.created_at) / 60000)) }));
   const tickets = q("SELECT * FROM tickets WHERE salon_id=? ORDER BY created_at DESC");
+  const liveTickets = tickets.filter(k => !k.voided_at);
+  const salonRow = db.prepare("SELECT timezone FROM salons WHERE id=?").get(salonId);
+  const todayTickets = liveTickets.filter(k => salonDateStr(salonRow?.timezone, Date.parse(k.created_at)) === todayStr);
   const messages = q("SELECT * FROM messages WHERE salon_id=? ORDER BY created_at DESC LIMIT 50");
   const payroll = techs.map(t => {
-    const mine = tickets.filter(k => k.tech_id === t.id);
+    const mine = liveTickets.filter(k => k.tech_id === t.id);
     const sales = mine.reduce((a, k) => a + k.amount, 0);
     const tip = mine.reduce((a, k) => a + k.tip, 0);
     const commission = sales * t.split_pct / 100;
@@ -226,9 +252,9 @@ function salonState(salonId, role) {
   });
   const state = { services, techs, customers, appointments, queue, tickets, messages,
     dashboard: {
-      revenue: tickets.reduce((a, k) => a + k.amount, 0),
-      tips: tickets.reduce((a, k) => a + k.tip, 0),
-      bills: tickets.length, waiting: queue.length,
+      revenue: todayTickets.reduce((a, k) => a + k.amount, 0),
+      tips: todayTickets.reduce((a, k) => a + k.tip, 0),
+      bills: todayTickets.length, waiting: queue.length,
       lapsed: customers.filter(c => c.last_visit_days >= 45).length,
       upcoming: appointments.filter(a => ["booked", "confirmed"].includes(a.status)).length,
     } };
@@ -236,6 +262,7 @@ function salonState(salonId, role) {
   return state;
 }
 function suggestTech(salonId, serviceId, requestTechId) {
+  ensureTurnDay(salonId);
   const techs = db.prepare("SELECT * FROM techs WHERE salon_id=? AND status='free'").all(salonId)
     .map(t => ({ ...t, skills: JSON.parse(t.skills) }));
   if (requestTechId) return techs.find(t => t.id === requestTechId) || null;
@@ -254,7 +281,7 @@ function loginBlocked(key) {
 function loginFailed(key) {
   const arr = loginFails.get(key) || []; arr.push(Date.now()); loginFails.set(key, arr);
 }
-const handler = async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
   try {
@@ -262,7 +289,7 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "0.6.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "0.7.0" });
 
     if (p === "/api/register" && req.method === "POST") {
       const b = await readBody(req);
@@ -405,7 +432,7 @@ const handler = async (req, res) => {
       const days = url.searchParams.get("days") === "30" ? 30 : 7;
       const cutoffMs = Date.now() - days * 24 * 3600 * 1000;
       const cutoffIso = new Date(cutoffMs).toISOString();
-      const tickets = db.prepare("SELECT * FROM tickets WHERE salon_id=? AND created_at>=?").all(S, cutoffIso);
+      const tickets = db.prepare("SELECT * FROM tickets WHERE salon_id=? AND created_at>=? AND voided_at IS NULL").all(S, cutoffIso);
       const revenue = tickets.reduce((a, k) => a + k.amount, 0);
       const tips = tickets.reduce((a, k) => a + k.tip, 0);
       const techs = db.prepare("SELECT * FROM techs WHERE salon_id=? ORDER BY name").all(S);
@@ -421,7 +448,9 @@ const handler = async (req, res) => {
       const apptCount = (st) => (appts.find(a => a.status === st) || {}).c || 0;
       const upcoming = db.prepare("SELECT COUNT(*) c FROM appointments WHERE salon_id=? AND starts_at>? AND status IN ('booked','confirmed')")
         .get(S, Date.now()).c;
-      const lapsed = db.prepare("SELECT id,name,phone,last_visit_days,sms_opt_in FROM customers WHERE salon_id=? AND last_visit_days>=45 ORDER BY last_visit_days DESC").all(S);
+      const lapsed = db.prepare("SELECT id,name,phone,last_visit_days,last_visit_at,sms_opt_in FROM customers WHERE salon_id=?").all(S)
+        .map(c => ({ ...c, last_visit_days: lastVisitDays(c) })).filter(c => c.last_visit_days >= 45)
+        .sort((a, b) => b.last_visit_days - a.last_visit_days);
       const queued = db.prepare("SELECT COUNT(*) c FROM messages WHERE salon_id=? AND status='queued'").get(S).c;
       return json(res, 200, { days, revenue, tips, bills: tickets.length,
         avg_ticket: tickets.length ? revenue / tickets.length : 0,
@@ -438,7 +467,8 @@ const handler = async (req, res) => {
     if (p === "/api/customers" && req.method === "GET") {
       const q = "%" + String(url.searchParams.get("q") || "").trim() + "%";
       return json(res, 200, { customers: db.prepare(
-        "SELECT * FROM customers WHERE salon_id=? AND (name LIKE ? OR phone LIKE ?) ORDER BY last_visit_days DESC").all(S, q, q) });
+        "SELECT * FROM customers WHERE salon_id=? AND (name LIKE ? OR phone LIKE ?)").all(S, q, q)
+        .map(c => ({ ...c, last_visit_days: lastVisitDays(c) })).sort((a, b) => b.last_visit_days - a.last_visit_days) });
     }
 
 
@@ -530,18 +560,49 @@ const handler = async (req, res) => {
       if (!b.customer_name || !b.tech_id || !b.service_id) return json(res, 400, { error: "Thiếu khách, thợ hoặc dịch vụ." });
       const tech = db.prepare("SELECT * FROM techs WHERE id=? AND salon_id=?").get(b.tech_id, S);
       if (!tech) return json(res, 404, { error: "Không thấy thợ." });
+      const amount = Math.max(0, +b.amount || 0), tip = Math.max(0, +b.tip || 0);
+      let customer = null;
+      if (b.customer_id) {
+        customer = db.prepare("SELECT * FROM customers WHERE id=? AND salon_id=?").get(b.customer_id, S);
+        if (!customer) return json(res, 404, { error: "Không thấy khách trong hồ sơ tiệm." });
+      }
       const tid = id("tkt_");
-      db.prepare(`INSERT INTO tickets(id,salon_id,customer_name,tech_id,service_id,amount,tip,pay_method,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?)`).run(tid, S, b.customer_name, b.tech_id, b.service_id,
-        Math.max(0, +b.amount || 0), Math.max(0, +b.tip || 0), b.pay_method === "cash" ? "cash" : "card", now());
-      db.prepare("UPDATE techs SET status='free' WHERE id=?").run(b.tech_id);
-      // Queue neutral review + rebook reminder (sent later by SMS worker once Twilio/A2P is wired).
-      const first = String(b.customer_name).replace(/^Walk-in:\s*/i, "").split(" ")[0];
-      db.prepare("INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at) VALUES(?,?,'',?,'review_rebook',?,'queued',?)")
-        .run(id("msg_"), S, b.customer_name,
-          `Hi ${first}, thanks for visiting ${user.salon_name.replace(" (demo)", "")}! We'd love your honest review, and we can hold your next appointment at the same time in a few weeks. Reply STOP to opt out.`, now());
-      audit(user, "Checkout", `${b.customer_name} · thợ ${tech.name} · $${Math.max(0, +b.amount || 0)} + tip $${Math.max(0, +b.tip || 0)}`);
-      return json(res, 201, { id: tid });
+      db.exec("BEGIN");
+      try {
+        db.prepare(`INSERT INTO tickets(id,salon_id,customer_name,tech_id,service_id,amount,tip,pay_method,created_at,customer_id)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(tid, S, b.customer_name, b.tech_id, b.service_id,
+          amount, tip, b.pay_method === "cash" ? "cash" : "card", now(), customer ? customer.id : "");
+        db.prepare("UPDATE techs SET status='free' WHERE id=?").run(b.tech_id);
+        if (customer) db.prepare(`UPDATE customers SET visits=visits+1, spent=spent+?, last_visit_at=?, last_visit_days=0 WHERE id=?`)
+          .run(amount, Date.now(), customer.id);
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+      // Tin review/đặt lại CHỈ xếp cho khách có hồ sơ, có số điện thoại và đã đồng ý nhận tin.
+      let reviewQueued = false;
+      if (customer && customer.sms_opt_in && customer.phone) {
+        const first = customer.name.split(" ")[0];
+        reviewQueued = queueMessage(S, customer.id, customer.name, "review_rebook",
+          `Hi ${first}, thanks for visiting ${user.salon_name.replace(" (demo)", "")}! We'd love your honest review, and we can hold your next appointment at the same time in a few weeks. Reply STOP to opt out.`,
+          `review:${tid}`);
+      }
+      audit(user, "Checkout", `${b.customer_name} · thợ ${tech.name} · $${amount} + tip $${tip}`);
+      return json(res, 201, { id: tid, review_queued: reviewQueued });
+    }
+    m = p.match(/^\/api\/tickets\/([^/]+)\/void$/);
+    if (m && req.method === "POST") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm hủy được bill." });
+      const tkt = db.prepare("SELECT * FROM tickets WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!tkt) return json(res, 404, { error: "Không thấy bill." });
+      if (tkt.voided_at) return json(res, 409, { error: "Bill này đã hủy rồi." });
+      db.exec("BEGIN");
+      try {
+        db.prepare("UPDATE tickets SET voided_at=?, void_reason=? WHERE id=?").run(now(), String(b.reason || ""), tkt.id);
+        if (tkt.customer_id) db.prepare(`UPDATE customers SET visits=MAX(0,visits-1), spent=MAX(0,spent-?) WHERE id=? AND salon_id=?`)
+          .run(tkt.amount, tkt.customer_id, S);
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+      audit(user, "Hủy bill", `${tkt.customer_name} · $${tkt.amount}${b.reason ? " · " + b.reason : ""}`);
+      return json(res, 200, { ok: true });
     }
     m = p.match(/^\/api\/winback\/([^/]+)$/);
     if (m && req.method === "POST") {
@@ -650,7 +711,7 @@ const handler = async (req, res) => {
       if (user.role === "tech") return json(res, 403, { error: "Thợ không xuất được dữ liệu khách." });
       const rows = db.prepare("SELECT * FROM customers WHERE salon_id=?").all(S);
       const csv = [["name", "phone", "days_since_last_visit", "visits", "total_spent_usd", "sms_opt_in", "note"]]
-        .concat(rows.map(c => [c.name, c.phone, c.last_visit_days, c.visits, c.spent, c.sms_opt_in ? "yes" : "no", c.note]))
+        .concat(rows.map(c => [c.name, c.phone, lastVisitDays(c), c.visits, c.spent, c.sms_opt_in ? "yes" : "no", c.note]))
         .map(r => r.map(x => '"' + String(x ?? "").replace(/"/g, '""') + '"').join(",")).join("\n");
       res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=customers.csv" });
       return res.end(csv);
@@ -660,14 +721,10 @@ const handler = async (req, res) => {
     console.error(e);
     return json(res, 500, { error: "Lỗi máy chủ." });
   }
-};
-module.exports = handler;
-if (require.main === module) {
-  const server = http.createServer(handler);
-  server.listen(PORT, () => console.log(`TiệmNail CRM backend: http://localhost:${PORT}  DB: ${DB_PATH}  env: ${process.env.NODE_ENV || "development"}  demo-seed: ${SEED_DEMO}`));
+});
+server.listen(PORT, () => console.log(`TiệmNail CRM backend: http://localhost:${PORT}  DB: ${DB_PATH}  env: ${process.env.NODE_ENV || "development"}  demo-seed: ${SEED_DEMO}`));
 for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => {
   console.log(sig + " — đóng máy chủ, chốt dữ liệu SQLite...");
   server.close(() => { try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); db.close(); } catch {} process.exit(0); });
   setTimeout(() => process.exit(0), 5000).unref();
 });
-}

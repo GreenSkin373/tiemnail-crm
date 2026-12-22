@@ -76,8 +76,8 @@ function techTable(){return '<table><tr><th>Thợ</th><th>Trạng thái</th><th>
  db.techs.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+pill(t.status)+'</td><td>'+t.turns_today+'</td><td>'+t.split_pct+'/'+(100-t.split_pct)+'</td><td>'+(canManage()?'<button class="btn small" onclick="editTech(\''+t.id+'\')">Sửa</button> <button class="btn small" onclick="delTech(\''+t.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
 function dashboard(){const d=db.dashboard;
  $("#app").innerHTML='<div class="grid">'+
- '<div class="card kpi"><b>'+money(d.revenue)+'</b><span>Doanh thu dịch vụ ('+d.bills+' bill)</span></div>'+
- '<div class="card kpi"><b>'+money(d.tips)+'</b><span>Tiền tip</span></div>'+
+ '<div class="card kpi"><b>'+money(d.revenue)+'</b><span>Doanh thu hôm nay ('+d.bills+' bill)</span></div>'+
+ '<div class="card kpi"><b>'+money(d.tips)+'</b><span>Tiền tip hôm nay</span></div>'+
  '<div class="card kpi"><b>'+d.waiting+'</b><span>Walk-in đang chờ chia turn</span></div>'+
  '<div class="card kpi"><b>'+d.lapsed+'</b><span>Khách lặn từ 45 ngày</span></div></div>'+
  '<div class="two"><div class="card"><h2>Lịch sắp tới ('+d.upcoming+')</h2>'+apptTable(db.appointments.filter(a=>["booked","confirmed"].includes(a.status)))+'</div>'+
@@ -143,20 +143,22 @@ function customers(){
 function checkout(){
  const pay=db.payroll||[];
  $("#app").innerHTML='<div class="card"><h2>Checkout một bill</h2><form id="kForm">'+
- '<label>Tên khách<input name="customer_name" required></label>'+
+ '<label>Khách quen (chọn để cập nhật lịch sử + xếp tin review)<select name="customer_id" id="kCust"><option value="">Walk-in / khách mới</option>'+db.customers.map(c=>'<option value="'+c.id+'">'+esc(c.name)+(c.phone?" · "+esc(c.phone):"")+'</option>').join("")+'</select></label>'+
+ '<label>Tên khách<input name="customer_name" id="kName" required></label>'+
  '<label>Thợ<select name="tech_id">'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+" ("+t.split_pct+"/"+(100-t.split_pct)+")</option>").join("")+'</select></label>'+
  '<label>Dịch vụ<select name="service_id" id="kSvc">'+db.services.map(s=>'<option value="'+s.id+'">'+s.name+" · "+money(s.price)+'</option>').join("")+'</select></label>'+
  '<label>Tiền dịch vụ<input name="amount" id="kAmt" type="number" min="0" value="'+(db.services[0]?.price||0)+'"></label>'+
  '<label>Tiền tip<input name="tip" type="number" min="0" value="10"></label>'+
  '<label>Thanh toán<select name="pay_method"><option value="card">Thẻ</option><option value="cash">Tiền mặt</option></select></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Tính tiền</button></label></form>'+
- '<p class="note">Checkout xong máy chủ tự xếp tin xin review trung tính + nhắc đặt lại vào hàng đợi tin nhắn.</p></div>'+
+ '<p class="note">Checkout khách quen sẽ cập nhật số lần đến, đã chi và ngày đến gần nhất. Tin xin review + nhắc đặt lại chỉ xếp cho khách đã đồng ý nhận tin và có số điện thoại.</p></div>'+
  '<div class="two"><div class="card"><h2>Bill gần nhất</h2><table><tr><th>Khách</th><th>Thợ</th><th>Dịch vụ</th><th>Tiền</th><th>Tip</th></tr>'+
- db.tickets.map(k=>'<tr><td>'+esc(k.customer_name)+'</td><td>'+esc(tech(k.tech_id)?.name||"—")+'</td><td>'+svc(k.service_id).name+'</td><td>'+money(k.amount)+'</td><td>'+money(k.tip)+'</td></tr>').join("")+'</table></div>'+
+ db.tickets.map(k=>'<tr><td>'+esc(k.customer_name)+(k.voided_at?' <span class="pill red">Đã hủy</span>':"")+'</td><td>'+esc(tech(k.tech_id)?.name||"—")+'</td><td>'+svc(k.service_id).name+'</td><td>'+money(k.amount)+'</td><td>'+money(k.tip)+'</td><td>'+(!k.voided_at&&me.role==="owner"?'<button class="btn small" onclick="voidTicket(\''+k.id+'\')">Hủy bill</button>':"")+'</td></tr>').join("")+'</table><p class="note">Bill hủy không tính vào doanh thu, lương thợ và báo cáo; chỉ chủ tiệm hủy được, mọi lần hủy đều ghi nhật ký.</p></div>'+
  '<div class="card"><h2>Lương thợ (ăn chia + tip)</h2>'+(pay.length?'<table><tr><th>Thợ</th><th>Bill</th><th>Doanh số</th><th>Phần thợ</th><th>Tip</th><th>Nhận</th></tr>'+
  pay.map(x=>'<tr><td><b>'+esc(x.name)+'</b> '+x.split_pct+'/'+(100-x.split_pct)+'</td><td>'+x.bills+'</td><td>'+money(x.sales)+'</td><td>'+money(x.commission)+'</td><td>'+money(x.tip)+'</td><td><b>'+money(x.pay)+'</b></td></tr>').join("")+'</table>':'<p class="note">Tài khoản thợ không xem bảng lương.</p>')+
  '<p class="note">CRM minh bạch số liệu; W-2/1099, bao lương và thuế theo bang nối payroll/CPA của tiệm.</p></div></div>';
  $("#kSvc").onchange=e=>{$("#kAmt").value=svc(e.target.value).price};
+ $("#kCust").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c)$("#kName").value=c.name};
  $("#kForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/tickets",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}))};
 }
 function winback(){const lapsed=db.customers.filter(c=>c.last_visit_days>=45);
@@ -277,4 +279,5 @@ async function exportCSV(){const r=await fetch("/api/export/customers.csv",{head
  if(!r.ok){alert("Không xuất được CSV.");return}
  const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download="customers.csv";a.click()}
 if(token)load().catch(()=>showLogin("Phiên đăng nhập hết hạn, đăng nhập lại giúp em."));else showLogin();
+async function voidTicket(id){const reason=prompt("Lý do hủy bill (ghi vào nhật ký):","Nhập sai");if(reason===null)return;act(()=>api("/api/tickets/"+id+"/void",{method:"POST",body:JSON.stringify({reason})}))}
 </script></body></html>
