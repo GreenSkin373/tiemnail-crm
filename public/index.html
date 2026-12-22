@@ -50,11 +50,11 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 <nav id="tabs"></nav><main id="app">Đang tải…</main><div id="toast"></div><div id="quickbar"></div>
 <script>
 let token=localStorage.getItem("tn-token")||"",me=null,db=null,tab="dashboard";
-const TABS=[["dashboard","Tổng quan"],["leak","Tiền bị rò"],["setup","Cài đặt 15 phút"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["inbox","Tin nhắn"],["waitlist","Danh sách chờ"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
+const TABS=[["dashboard","Tổng quan"],["leak","Tiền bị rò"],["setup","Cài đặt 15 phút"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["inbox","Tin nhắn"],["waitlist","Danh sách chờ"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["marketing","Marketing"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
 const roleName=r=>({owner:"chủ tiệm",receptionist:"lễ tân",tech:"thợ"}[r]||r);
 function visibleTabs(){return TABS.filter(t=>{
  if(t[0]==="staff"||t[0]==="audit"||t[0]==="leak"||t[0]==="setup")return me&&me.role==="owner";
- if(t[0]==="report"||t[0]==="online"||t[0]==="inbox"||t[0]==="waitlist")return me&&me.role!=="tech";
+ if(t[0]==="report"||t[0]==="online"||t[0]==="inbox"||t[0]==="waitlist"||t[0]==="marketing")return me&&me.role!=="tech";
  return true})}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -100,7 +100,7 @@ function showLogin(msg=""){$("#tabs").innerHTML="";
 function pill(s){const m={free:["green","Rảnh"],busy:["pink","Đang làm khách"],off:["red","Nghỉ"],confirmed:["green","Đã xác nhận"],booked:["gold","Đã đặt"],done:["green","Xong"],noshow:["red","No-show"],cancelled:["red","Đã hủy"]};const x=m[s]||["",s];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
 function render(){$("#quickbar").innerHTML=me?'<button class="primary" onclick="go(\'queue\')">+ Walk-in</button><button onclick="go(\'appointments\')">Đặt lịch</button><button onclick="go(\'checkout\')">Checkout</button><button onclick="go(\'dashboard\')">Tổng quan</button>':"";
  $("#tabs").innerHTML=visibleTabs().map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
- '<button onclick="logout()">Đăng xuất</button>';({dashboard,leak,setup,queue,appointments,inbox,waitlist,customers,checkout,winback,services,online,report,staff,audit,account}[tab]||dashboard)()}
+ '<button onclick="logout()">Đăng xuất</button>';({dashboard,leak,setup,queue,appointments,inbox,waitlist,customers,checkout,winback,marketing,services,online,report,staff,audit,account}[tab]||dashboard)()}
 function go(t){tab=t;render()}
 async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}token="";localStorage.removeItem("tn-token");showLogin()}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3200)}
@@ -132,6 +132,11 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
  '<div class="card kpi"><b>'+o.v11.unread_messages+' tin</b><span>Tin khách chưa đọc trong hộp thư</span></div>'+
  '<div class="card kpi"><b>'+o.v11.waitlist_waiting+' khách</b><span>Đang chờ chỗ trống trong danh sách chờ</span></div>'+
  '<div class="card kpi"><b>'+o.v11.waitlist_filled_7d+' chỗ</b><span>Chỗ hủy đã lấp bằng danh sách chờ, 7 ngày qua</span></div></div>':"")+
+ (o.marketing?'<div class="grid">'+
+ '<div class="card kpi"><b>'+o.marketing.posts_pending+' bài</b><span>Bài marketing chờ duyệt 1 chạm</span></div>'+
+ '<div class="card kpi"><b>'+o.marketing.posts_posted_30d+' bài</b><span>Đã đăng fanpage/Google, 30 ngày qua</span></div>'+
+ '<div class="card kpi"><b>'+(o.marketing.avg_stars||"—")+' ★</b><span>Điểm sao trung bình review đã nhập</span></div>'+
+ '<div class="card kpi"><b>'+o.marketing.reviews_replied+' review</b><span>Đã trả lời review khách</span></div></div>':"")+
  (o.sample_note?'<p class="note">'+esc(o.sample_note)+'</p>':"")+
  '<div class="card"><h2>Việc cần xử lý</h2>'+
  (o.alerts.length?o.alerts.map(a=>'<button class="alert '+a.level+'" onclick="go(\''+a.tab+'\')"><span>'+esc(a.text)+'</span><b>Xử lý →</b></button>').join("")
@@ -560,6 +565,137 @@ async function expireOffer(id){try{const r=await api("/api/waitlist/offers/"+id+
 function cancelWaitlist(id,name){if(confirm("Hủy "+name+" khỏi danh sách chờ?"))
  act(()=>api("/api/waitlist/"+id,{method:"DELETE"}),"Đã hủy khỏi danh sách chờ.").then(()=>{tab="waitlist";waitlist()})}
 
+
+// --- v1.2: module Marketing — lịch đăng bài, banner, trả lời review, quảng cáo giờ thấp điểm ---
+let mktData=null,bannerBlobUrl="";
+const mktStatus=s=>({draft:["gold","Nháp"],pending:["gold","Chờ duyệt"],approved:["green","Đã duyệt"],posted:["green","Đã đăng"],rejected:["red","Đã từ chối"]}[s]||["",s]);
+const mktPill=s=>{const x=mktStatus(s);return '<span class="pill '+x[0]+'">'+x[1]+'</span>'};
+const chanName=c=>({facebook:"Facebook",instagram:"Instagram",google:"Google"}[c]||c);
+async function copyText(text,msg){try{await navigator.clipboard.writeText(text);toast(msg||"Đã copy. Dán lên fanpage/Google để đăng.")}
+ catch(e){const ta=document.createElement("textarea");ta.value=text;document.body.appendChild(ta);ta.select();
+  document.execCommand("copy");ta.remove();toast(msg||"Đã copy.")}}
+async function marketing(){$("#app").innerHTML='<div class="card"><h2>Marketing làm thay cho chủ tiệm</h2><p class="note">Đang tải lịch bài, banner và review…</p></div>';
+ try{mktData=await api("/api/marketing")}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ const d=mktData,m=d.metrics;
+ const postCard=p=>'<div class="card"><p><b>'+esc(p.title||"Bài đăng")+'</b> · '+chanName(p.channel)+' · '+esc(p.when_text)+' (giờ tiệm) '+mktPill(p.status)+'</p>'+
+  '<textarea id="mktPost-'+p.id+'" rows="6">'+esc(p.content)+'</textarea>'+
+  '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
+  '<button class="btn small primary" onclick="mktPostStatus(\''+p.id+'\',\'approved\')">✓ Duyệt 1 chạm</button>'+
+  '<button class="btn small" onclick="copyText(document.getElementById(\'mktPost-'+p.id+'\').value)">Copy bài để đăng tay</button>'+
+  '<button class="btn small" onclick="mktPostStatus(\''+p.id+'\',\'posted\')">Đã đăng xong</button>'+
+  '<button class="btn small" onclick="mktSavePost(\''+p.id+'\')">Lưu sửa</button>'+
+  '<button class="btn small" onclick="mktPostStatus(\''+p.id+'\',\'rejected\')">Từ chối</button>'+
+  '<button class="btn small" onclick="mktDeletePost(\''+p.id+'\')">Xóa</button></div></div>';
+ const reviewCard=r=>'<div class="card"><p><b>'+("★".repeat(r.stars))+("☆".repeat(5-r.stars))+'</b> · '+esc(r.source)+' · '+esc(r.author||"Khách")+' '+mktPill(r.status)+
+  (r.stars<=2&&r.status!=="posted"?' <span class="pill red">Review xấu — trả lời sớm</span>':"")+'</p>'+
+  (r.body?'<div class="msg">'+esc(r.body)+'</div>':"")+
+  '<label>Câu trả lời soạn sẵn (tiếng Anh, sửa được)<textarea id="mktReview-'+r.id+'" rows="4">'+esc(r.reply_draft)+'</textarea></label>'+
+  '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
+  '<button class="btn small primary" onclick="mktReviewStatus(\''+r.id+'\',\'approved\')">✓ Duyệt câu trả lời</button>'+
+  '<button class="btn small" onclick="copyText(document.getElementById(\'mktReview-'+r.id+'\').value,\'Đã copy câu trả lời review.\')">Copy để dán trả lời</button>'+
+  '<button class="btn small" onclick="mktReviewStatus(\''+r.id+'\',\'posted\')">Đã trả lời xong</button>'+
+  '<button class="btn small" onclick="mktSaveReview(\''+r.id+'\')">Lưu sửa</button>'+
+  '<button class="btn small" onclick="mktDeleteReview(\''+r.id+'\')">Xóa</button></div></div>';
+ $("#app").innerHTML=
+ '<div class="card"><h2>Marketing làm thay — chủ chỉ duyệt 1 chạm</h2>'+
+ '<p class="note">Phía dịch vụ chuẩn bị sẵn bài đăng, banner và câu trả lời review. Chủ xem, bấm duyệt, copy đăng lên fanpage/Google. '+esc(d.note)+'</p>'+
+ '<div class="grid">'+
+ '<div class="card kpi"><b>'+m.posts_pending+' bài</b><span>Đang chờ duyệt</span></div>'+
+ '<div class="card kpi"><b>'+m.posts_posted_30d+' bài</b><span>Đã đăng 30 ngày qua</span></div>'+
+ '<div class="card kpi"><b>'+(m.avg_stars||"—")+' ★</b><span>Điểm sao trung bình ('+m.reviews_total+' review đã nhập)</span></div>'+
+ '<div class="card kpi"><b>'+m.reviews_replied+' review</b><span>Đã trả lời'+(m.reviews_bad_unanswered?' · '+m.reviews_bad_unanswered+' review xấu chưa trả lời':"")+'</span></div></div></div>'+
+ '<div class="card"><h2>1. Lịch đăng bài Facebook / Instagram / Google</h2>'+
+ '<p class="note">Bài mẫu tiếng Anh theo giờ thấp điểm thứ Hai–Năm, bộ nail mới, thợ giỏi, cuối tuần và dịp lễ Mỹ sắp tới. Giờ đăng theo múi giờ tiệm. Tới giờ đăng hệ thống nhắc ở Việc cần xử lý.</p>'+
+ '<form id="mktGenForm"><label>Sinh lịch mấy tuần<select name="weeks"><option>2</option><option selected>4</option><option>8</option></select></label>'+
+ '<label>Thêm bài Tết cho khách Việt<select name="include_tet"><option value="">Không</option><option value="1">Có, thêm bài Tết</option></select></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Sinh thêm lịch bài mẫu</button></label></form>'+
+ '<h2 style="margin-top:18px">Tự soạn bài mới</h2><form id="mktNewPost">'+
+ '<label>Tiêu đề<input name="title" placeholder="Ví dụ: Ưu đãi gel fill tuần này"></label>'+
+ '<label>Kênh<select name="channel"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="google">Google</option></select></label>'+
+ '<label>Ngày giờ đăng (giờ tiệm)<input name="starts_local" type="datetime-local" required value="'+nextSlotLocal()+'"></label>'+
+ '<label>&nbsp;<button class="btn" style="width:100%">Thêm bài chờ duyệt</button></label>'+
+ '<label style="grid-column:1/-1">Nội dung tiếng Anh<textarea name="content" rows="4" required placeholder="Weekday nail treat... Book online: '+esc(d.booking_link)+'"></textarea></label></form></div>'+
+ (d.posts.length?d.posts.map(postCard).join(""):'<div class="card"><p class="note">Chưa có bài nào. Bấm sinh lịch bài mẫu ở trên.</p></div>')+
+ '<div class="card"><h2>2. Banner mẫu tải PNG</h2>'+
+ '<p class="note">Chọn mẫu theo dịp lễ hoặc giờ thấp điểm, sửa chữ, chọn màu, tải PNG 1080×1080 đăng fanpage hoặc in dán tiệm. Banner tự điền tên tiệm và QR/link đặt lịch.</p>'+
+ '<form id="bannerForm"><label>Mẫu banner<select name="template_id" id="bannerTpl">'+
+ d.templates.map(t=>'<option value="'+t.id+'">'+esc(t.label)+'</option>').join("")+'</select></label>'+
+ '<label>Tiêu đề lớn<input name="headline" id="bannerHeadline"></label>'+
+ '<label>Dòng ưu đãi<input name="offer" id="bannerOffer"></label>'+
+ '<label>Dòng giá / lời kêu gọi<input name="price_text" id="bannerPrice"></label>'+
+ '<label>Màu nền<input name="bg" id="bannerBg" type="color"></label>'+
+ '<label>Màu nhấn<input name="accent" id="bannerAccent" type="color"></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Xem trước banner</button></label>'+
+ '<label>&nbsp;<button class="btn" type="button" style="width:100%" onclick="downloadBanner()">Tải PNG về máy</button></label></form>'+
+ '<div id="bannerPreview" style="text-align:center;margin-top:14px"></div></div>'+
+ '<div class="card"><h2>3. Trả lời review / feedback</h2>'+
+ '<p class="note">'+esc(d.review_rules)+' Dán review từ Google/Facebook vào đây, hệ thống soạn sẵn câu trả lời đúng giọng theo số sao.</p>'+
+ '<form id="mktReviewForm"><label>Nguồn<select name="source"><option value="google">Google</option><option value="facebook">Facebook</option><option value="other">Khác</option></select></label>'+
+ '<label>Số sao<select name="stars"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>'+
+ '<label>Tên khách<input name="author" placeholder="Ví dụ: Sarah M."></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Soạn câu trả lời</button></label>'+
+ '<label style="grid-column:1/-1">Nội dung review khách viết<textarea name="body" rows="3" placeholder="Dán nguyên văn review vào đây"></textarea></label></form></div>'+
+ (d.reviews.length?d.reviews.map(reviewCard).join(""):'<div class="card"><p class="note">Chưa nhập review nào. Có review mới trên Google/Facebook thì dán vào form trên để soạn trả lời.</p></div>')+
+ '<div class="card"><h2>4. Ý tưởng quảng cáo giờ thấp điểm</h2>'+
+ '<p class="note">Ngân sách quảng cáo chủ tiệm tự trả cho Facebook/Google, phía dịch vụ chỉ soạn nội dung và cài đặt. Không hứa kết quả; đo bằng lịch đặt online và bảng pilot trước/sau.</p>'+
+ d.ad_ideas.map(a=>'<div class="card"><h2>'+esc(a.title)+'</h2><p><b>Kênh:</b> '+esc(a.channel)+'</p>'+
+  '<p><b>Đối tượng:</b> '+esc(a.audience)+'</p><p><b>Ngân sách gợi ý:</b> '+esc(a.budget)+'</p>'+
+  '<div class="msg">'+esc(a.copy)+'</div>'+
+  '<button class="btn small" onclick="copyText(this.dataset.copy,\'Đã copy chữ quảng cáo.\')" data-copy="'+esc(a.copy)+'">Copy chữ quảng cáo</button></div>').join("")+'</div>';
+ const fillBanner=()=>{const t=d.templates.find(x=>x.id===$("#bannerTpl").value)||d.templates[0];
+  $("#bannerHeadline").value=t.headline;$("#bannerOffer").value=t.offer;$("#bannerPrice").value=t.price_text;
+  $("#bannerBg").value=t.bg;$("#bannerAccent").value=t.accent};
+ $("#bannerTpl").onchange=fillBanner;fillBanner();
+ $("#mktGenForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  act(()=>api("/api/marketing/posts/generate",{method:"POST",body:JSON.stringify({weeks:+f.weeks,include_tet:!!f.include_tet})}),
+   "Đã sinh lịch bài mẫu chờ duyệt.").then(()=>{tab="marketing";marketing()})};
+ $("#mktNewPost").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  f.scheduled_at=zonedToEpoch(f.starts_local,me.timezone||"America/Chicago");delete f.starts_local;
+  act(()=>api("/api/marketing/posts",{method:"POST",body:JSON.stringify(f)}),"Đã thêm bài chờ duyệt.")
+   .then(()=>{tab="marketing";marketing()})};
+ $("#mktReviewForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.stars=+f.stars;
+  act(async()=>{const r=await api("/api/marketing/reviews",{method:"POST",body:JSON.stringify(f)});
+   if(r.warning)alert(r.warning)},"Đã soạn câu trả lời review.").then(()=>{tab="marketing";marketing()})};
+ $("#bannerForm").onsubmit=e=>{e.preventDefault();previewBanner()};
+}
+async function mktRefresh(msg){await load();tab="marketing";await marketing();if(msg)toast(msg)}
+async function mktPostStatus(id,status){try{await api("/api/marketing/posts/"+id,{method:"PATCH",
+ body:JSON.stringify({status,content:document.getElementById("mktPost-"+id).value})});
+ await mktRefresh(status==="approved"?"Đã duyệt bài. Copy đăng lên fanpage/Google nhé.":
+  status==="posted"?"Đã ghi nhận bài đã đăng.":status==="rejected"?"Đã từ chối bài này.":"Đã cập nhật bài.")}
+ catch(e){alert(e.message)}}
+async function mktSavePost(id){try{await api("/api/marketing/posts/"+id,{method:"PATCH",
+ body:JSON.stringify({content:document.getElementById("mktPost-"+id).value})});await mktRefresh("Đã lưu nội dung bài.")}
+ catch(e){alert(e.message)}}
+function mktDeletePost(id){if(confirm("Xóa bài đăng này?"))
+ act(()=>api("/api/marketing/posts/"+id,{method:"DELETE"}),"Đã xóa bài.").then(()=>{tab="marketing";marketing()})}
+async function mktReviewStatus(id,status){try{await api("/api/marketing/reviews/"+id,{method:"PATCH",
+ body:JSON.stringify({status,reply_draft:document.getElementById("mktReview-"+id).value})});
+ await mktRefresh(status==="posted"?"Đã ghi nhận đã trả lời review.":"Đã duyệt câu trả lời. Copy dán lên Google/Facebook nhé.")}
+ catch(e){alert(e.message)}}
+async function mktSaveReview(id){try{await api("/api/marketing/reviews/"+id,{method:"PATCH",
+ body:JSON.stringify({reply_draft:document.getElementById("mktReview-"+id).value})});await mktRefresh("Đã lưu câu trả lời.")}
+ catch(e){alert(e.message)}}
+function mktDeleteReview(id){if(confirm("Xóa review đã nhập này?"))
+ act(()=>api("/api/marketing/reviews/"+id,{method:"DELETE"}),"Đã xóa review.").then(()=>{tab="marketing";marketing()})}
+async function fetchBannerBlob(){const f=Object.fromEntries(new FormData(document.getElementById("bannerForm")));
+ const r=await fetch("/api/marketing/banner.png",{method:"POST",
+  headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify(f)});
+ if(!r.ok)throw new Error("Không tạo được banner PNG.");
+ return {blob:await r.blob(),template:f.template_id}}
+async function previewBanner(){const box=document.getElementById("bannerPreview");
+ box.innerHTML='<p class="note">Đang tạo banner PNG…</p>';
+ try{const {blob}=await fetchBannerBlob();
+  if(bannerBlobUrl)URL.revokeObjectURL(bannerBlobUrl);
+  bannerBlobUrl=URL.createObjectURL(blob);
+  box.innerHTML='<img src="'+bannerBlobUrl+'" alt="Banner khuyến mãi của tiệm" style="max-width:min(520px,100%);border-radius:16px;border:1px solid var(--line)">';
+ }catch(e){box.innerHTML='<p class="err">'+esc(e.message)+'</p>'}}
+async function downloadBanner(){try{const {blob,template}=await fetchBannerBlob();
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+ a.download="banner-"+template+".png";a.click();toast("Đã tải banner PNG 1080×1080.")}
+ catch(e){alert(e.message)}}
+
+
 // --- v1.0: Tiền bị rò + pilot + wizard cài đặt + QR + review/Twilio + CSV ---
 let pilotDays=14;
 async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò</h2><p class="note">Đang tính từ dữ liệu thật của tiệm…</p></div>';
@@ -594,6 +730,9 @@ async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò
   pilotRow("Lịch đặt online","online_bookings",v=>v)+
   pilotRow("Cuộc gọi nhỡ đã cứu","missed_call_rescued",v=>v)+
   pilotRow("Chỗ hủy đã lấp (danh sách chờ)","waitlist_filled",v=>v)+
+  pilotRow("Bài marketing đã đăng","marketing_posts_posted",v=>v)+
+  pilotRow("Review đã trả lời","marketing_reviews_replied",v=>v)+
+  pilotRow("Điểm sao trung bình","marketing_avg_stars",v=>v+" ★")+
   pilotRow("No-show","noshow",v=>v)+
   pilotRow("Tỷ lệ no-show","noshow_rate_pct",v=>v+"%")+'</table><p class="note">'+esc(p.sample_note)+'</p>'
  :'<p class="note">'+esc(p.message)+' Chốt mốc hôm nay, hệ thống tự so 14/30 ngày trước và sau: bill, doanh thu, ghế giờ thấp điểm, khách quay lại, no-show. Đây là số để chứng minh hiệu quả khi gia hạn.</p>'+

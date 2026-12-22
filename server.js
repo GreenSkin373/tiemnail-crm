@@ -853,7 +853,7 @@ function leakAudit(salonId) {
     lapsed_count: lapsed.length, lapsed_optin_count: lapsedOptIn.length,
     unconfirmed, noshow_30d: noshow30, queued_messages: queued, sms_configured: smsConfigured,
     google_review_url_set: !!(salon.google_review_url || "").trim(),
-    v11: v11Metrics(salonId),
+    v11: v11Metrics(salonId), marketing: marketingMetrics(salonId),
     items,
     total_realistic_month_usd: items.reduce((a, x) => a + (x.key === "empty_chairs" ? x.realistic_usd * 4 : x.realistic_usd), 0),
     note: "Ước tính từ dữ liệu của chính tiệm với giả định ghi ở từng dòng. Đây không phải cam kết doanh số; pilot 14–30 ngày sẽ đo số thật trước/sau." };
@@ -890,7 +890,15 @@ function pilotCompare(salonId, days) {
       missed_call_rescued: db.prepare(`SELECT COUNT(*) c FROM missed_calls WHERE salon_id=?
         AND status IN ('texted','queued') AND simulated=0 AND created_at>=? AND created_at<?`).get(salonId, from, to).c,
       waitlist_filled: db.prepare(`SELECT COUNT(*) c FROM waitlist_offers WHERE salon_id=?
-        AND status='accepted' AND accepted_at>=? AND accepted_at<?`).get(salonId, from, to).c };
+        AND status='accepted' AND accepted_at>=? AND accepted_at<?`).get(salonId, from, to).c,
+      marketing_posts_posted: db.prepare(`SELECT COUNT(*) c FROM marketing_posts WHERE salon_id=?
+        AND status='posted' AND posted_at>=? AND posted_at<?`).get(salonId, from, to).c,
+      marketing_reviews_replied: db.prepare(`SELECT COUNT(*) c FROM marketing_reviews WHERE salon_id=?
+        AND status='posted' AND replied_at>=? AND replied_at<?`).get(salonId, from, to).c,
+      marketing_avg_stars: (() => { const r = db.prepare(`SELECT AVG(stars) a FROM marketing_reviews
+        WHERE salon_id=? AND created_at>=? AND created_at<?`).get(salonId,
+        new Date(from).toISOString(), new Date(to).toISOString());
+        return r.a ? Math.round(r.a * 10) / 10 : 0; })() };
   };
   const before = period(start - span, start);
   const after = period(start, Math.min(Date.now(), start + span));
@@ -917,6 +925,283 @@ function setupStatus(salonId) {
   ];
   return { steps, done_count: steps.filter(s => s.done).length, total: steps.length,
     setup_done: !!salon.setup_done, slug: salon.slug || "" };
+}
+
+
+// --- v1.2: module Marketing — lịch đăng bài, banner PNG, trả lời review, ý tưởng quảng cáo ---
+db.exec(`CREATE TABLE IF NOT EXISTS marketing_posts(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'facebook', title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL,
+  scheduled_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'draft', template_key TEXT DEFAULT '',
+  date_str TEXT DEFAULT '', posted_at INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mkt_post_dedupe ON marketing_posts(salon_id,template_key,date_str)
+  WHERE template_key<>'';
+CREATE INDEX IF NOT EXISTS idx_mkt_post_salon ON marketing_posts(salon_id,scheduled_at);
+CREATE TABLE IF NOT EXISTS marketing_reviews(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'google', stars INTEGER NOT NULL, author TEXT DEFAULT '',
+  body TEXT DEFAULT '', reply_draft TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
+  replied_at INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_mkt_review_salon ON marketing_reviews(salon_id,created_at DESC);`);
+
+const MKT_CHANNELS = ["facebook", "instagram", "google"];
+const MKT_POST_STATUSES = ["draft", "pending", "approved", "posted", "rejected"];
+const MKT_REVIEW_SOURCES = ["google", "facebook", "other"];
+const salonCleanName = (salon) => String(salon?.name || "Our Salon").replace(" (demo)", "");
+function nthWeekdayOfMonth(year, month, weekday, nth) {
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const delta = (weekday - first.getUTCDay() + 7) % 7;
+  return new Date(Date.UTC(year, month - 1, 1 + delta + (nth - 1) * 7));
+}
+const TET_DATES = { 2026: "2026-02-17", 2027: "2027-02-06", 2028: "2028-01-26", 2029: "2029-02-13", 2030: "2030-02-03" };
+function marketingHolidays(year) {
+  const md = nthWeekdayOfMonth(year, 5, 0, 2);
+  const list = [
+    ["valentine", "Valentine's Day", `${year}-02-14`, "soft pink, red and heart nail art"],
+    ["mothers_day", "Mother's Day", md.toISOString().slice(0, 10), "a relaxing manicure and pedicure gift for Mom"],
+    ["prom", "Prom Season", `${year}-05-16`, "prom-ready nails that match the dress"],
+    ["july4", "July 4th", `${year}-07-04`, "red, white and blue summer nail art"],
+    ["back_to_school", "Back to School", `${year}-08-15`, "fresh, clean nails for the new school year"],
+    ["halloween", "Halloween", `${year}-10-31`, "fun spooky nail art, cute or creepy"],
+    ["thanksgiving", "Thanksgiving", nthWeekdayOfMonth(year, 11, 4, 4).toISOString().slice(0, 10), "warm fall colors for family photos"],
+    ["christmas", "Christmas", `${year}-12-25`, "holiday reds, gold glitter and winter nail art"],
+  ];
+  if (TET_DATES[year]) list.push(["tet", "Tet (Lunar New Year)", TET_DATES[year], "lucky red and gold nails for Tet"]);
+  return list.map(([key, name, date_str, idea]) => ({ key, name, date_str, idea }));
+}
+function marketingPostContent(salon, base, kind, extra = {}) {
+  const name = salonCleanName(salon), link = bookingLink(salon, base);
+  const svc = db.prepare("SELECT name,price FROM services WHERE salon_id=? ORDER BY price DESC LIMIT 1").get(salon.id);
+  const tech = db.prepare("SELECT name FROM techs WHERE salon_id=? AND status<>'off' ORDER BY name LIMIT 1").get(salon.id);
+  const tail = `\n\nBook online: ${link}\nWalk-ins welcome when chairs are open.`;
+  const map = {
+    low_weekday: `Weekday treat at ${name} 💅\nMonday–Thursday is the perfect time for a fresh set without the weekend rush. Come in for ${svc ? svc.name.toLowerCase() : "a manicure"} and leave feeling polished.${tail}\n#NailSalon #WeekdayNails #GelNails`,
+    new_set: `Fresh set, fresh mood ✨\nNew colors and clean nail art are ready at ${name}. Show us your inspiration photo and we will help you pick the shape and shade that fits you.${tail}\n#FreshNails #NailArt #NailInspo`,
+    tech_spotlight: `Meet ${tech ? tech.name : "our nail team"} at ${name} 💖\nCareful shaping, clean cuticles and attention to detail — that is how we take care of every guest. Request your favorite tech when you book.${tail}\n#NailTech #NailSalon`,
+    weekend: `Weekend nails, sorted ✅\nSaturday chairs fill fast at ${name}. Book your manicure or pedicure ahead so your weekend starts relaxed, not rushed.${tail}\n#WeekendNails #Pedicure #Manicure`,
+    holiday: `${extra.name} nails are here at ${name} 🎉\nThink ${extra.idea}. Holiday appointments fill quickly, so reserve your chair early and arrive photo-ready.${tail}\n#HolidayNails #NailArt`,
+    tet: `Chúc mừng năm mới! 🧧\nCelebrate Tet with lucky red and gold nails at ${name}. Book early for family gatherings and Tet photos — appointments fill fast this season.${tail}\n#Tet #LunarNewYear #RedNails`,
+  };
+  return map[kind] || map.new_set;
+}
+function insertMarketingPost(salon, base, { channel, title, content, scheduled_at, template_key, date_str }) {
+  const r = db.prepare(`INSERT OR IGNORE INTO marketing_posts(id,salon_id,channel,title,content,scheduled_at,status,template_key,date_str,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,'pending',?,?,?,?)`)
+    .run(id("mkt_"), salon.id, channel, title, content, scheduled_at, template_key || "", date_str || "", now(), now());
+  return r.changes > 0;
+}
+function generateMarketingPosts(salon, base, opts = {}) {
+  const weeks = Math.min(8, Math.max(1, Math.round(+opts.weeks || 4)));
+  const tz = salon.timezone || "America/Chicago";
+  let created = 0;
+  const kinds = [
+    [1, "low_weekday", "facebook", "Giờ thấp điểm thứ Hai"],
+    [3, "new_set", "instagram", "Bộ nail mới / màu mới"],
+    [5, "weekend", "google", "Đặt lịch cuối tuần"],
+    [2, "tech_spotlight", "facebook", "Giới thiệu thợ giỏi"],
+  ];
+  for (let d = 0; d < weeks * 7; d++) {
+    const ms = Date.now() + d * 86400000;
+    const dateStr = salonDateStr(tz, ms), wd = weekdayOf(dateStr);
+    const slot = kinds.find(k => k[0] === wd);
+    if (!slot) continue;
+    if (wd === 2 && Math.floor(d / 7) % 2 === 1) continue; // thợ giỏi 2 tuần/lần
+    const [y, mo, dd] = dateStr.split("-").map(Number);
+    const scheduled = epochFromZoned(tz, y, mo, dd, wd === 5 ? 11 : 10, 0);
+    if (scheduled < Date.now() - 3600000) continue;
+    if (insertMarketingPost(salon, base, { channel: slot[2], title: slot[3],
+      content: marketingPostContent(salon, base, slot[1]), scheduled_at: scheduled,
+      template_key: slot[1], date_str: dateStr })) created++;
+  }
+  const thisYear = zonedParts(tz, Date.now()).year;
+  const holidays = [...marketingHolidays(thisYear), ...marketingHolidays(thisYear + 1)]
+    .filter(h => h.key !== "tet" || opts.include_tet);
+  for (const h of holidays) {
+    const [hy, hm, hd] = h.date_str.split("-").map(Number);
+    const holidayMs = epochFromZoned(tz, hy, hm, hd, 10, 0);
+    const daysAhead = (holidayMs - Date.now()) / 86400000;
+    const forceTet = h.key === "tet" && opts.include_tet;
+    if (!forceTet && (daysAhead < 0 || daysAhead > 75)) continue;
+    for (const before of [14, 7]) {
+      const scheduled = holidayMs - before * 86400000;
+      if (scheduled < Date.now() - 3600000) continue;
+      const dateStr = salonDateStr(tz, scheduled);
+      if (insertMarketingPost(salon, base, { channel: before === 14 ? "facebook" : "instagram",
+        title: `${h.name} — đăng trước ${before} ngày`,
+        content: marketingPostContent(salon, base, h.key === "tet" ? "tet" : "holiday", h),
+        scheduled_at: scheduled, template_key: `holiday_${h.key}_${before}`, date_str: dateStr })) created++;
+    }
+  }
+  return created;
+}
+function marketingMetrics(salonId) {
+  const c = (sql, ...args) => db.prepare(sql).get(salonId, ...args).c;
+  const since30 = Date.now() - 30 * 86400000;
+  const reviews = db.prepare("SELECT stars,status FROM marketing_reviews WHERE salon_id=?").all(salonId);
+  return {
+    posts_total: c("SELECT COUNT(*) c FROM marketing_posts WHERE salon_id=?"),
+    posts_pending: c("SELECT COUNT(*) c FROM marketing_posts WHERE salon_id=? AND status IN ('draft','pending')"),
+    posts_approved: c("SELECT COUNT(*) c FROM marketing_posts WHERE salon_id=? AND status='approved'"),
+    posts_posted: c("SELECT COUNT(*) c FROM marketing_posts WHERE salon_id=? AND status='posted'"),
+    posts_posted_30d: c("SELECT COUNT(*) c FROM marketing_posts WHERE salon_id=? AND status='posted' AND posted_at>=?", since30),
+    posts_due_24h: c("SELECT COUNT(*) c FROM marketing_posts WHERE salon_id=? AND status IN ('approved','pending') AND scheduled_at<=?", Date.now() + 86400000),
+    reviews_total: reviews.length,
+    reviews_replied: reviews.filter(r => r.status === "posted").length,
+    reviews_bad_unanswered: reviews.filter(r => r.stars <= 2 && r.status !== "posted").length,
+    avg_stars: reviews.length ? Math.round(reviews.reduce((a, r) => a + r.stars, 0) / reviews.length * 10) / 10 : 0,
+  };
+}
+function reviewReplyDraft(salon, stars, author) {
+  const name = salonCleanName(salon);
+  const first = String(author || "").trim().split(/\s+/)[0];
+  const hi = first ? `Hi ${first}, ` : "Hi there, ";
+  if (stars >= 5) return `${hi}thank you so much for the kind words! We are so glad you loved your visit to ${name}. We look forward to pampering you again soon. 💅`;
+  if (stars >= 3) return `${hi}thank you for visiting ${name} and for sharing your feedback. We appreciate you taking the time to tell us, and we will use it to make your next visit even better. We hope to see you again soon.`;
+  return `${hi}thank you for telling us, and we are truly sorry your visit to ${name} did not meet expectations. That is not the experience we want for our guests. Please contact the salon directly so the owner can listen and help make it right. We appreciate the chance to do better.`;
+}
+const BANNER_TEMPLATES = [
+  { id: "weekday", label: "Giờ thấp điểm T2–T5", headline: "WEEKDAY NAIL TREAT", offer: "Fresh nails, no weekend rush", price_text: "Mon–Thu special", bg: "#2b1230", accent: "#ff7eb6" },
+  { id: "valentine", label: "Valentine", headline: "VALENTINE NAILS", offer: "Soft pink, red and heart art", price_text: "Book your date-night set", bg: "#4a0f24", accent: "#ff8fab" },
+  { id: "mothers", label: "Mother's Day", headline: "FOR MOM, WITH LOVE", offer: "Manicure and pedicure gift time", price_text: "Gift cards available", bg: "#3d1d4e", accent: "#ffc857" },
+  { id: "prom", label: "Prom", headline: "PROM-READY NAILS", offer: "Match your dress, shine all night", price_text: "Reserve early", bg: "#14213d", accent: "#fca311" },
+  { id: "july4", label: "July 4th", headline: "RED WHITE AND YOU", offer: "Summer nail art is here", price_text: "Book before the holiday", bg: "#102a5c", accent: "#ff5964" },
+  { id: "school", label: "Back to School", headline: "FRESH FOR SCHOOL", offer: "Clean, cute nails for a new year", price_text: "Student-friendly sets", bg: "#0f3d3e", accent: "#5ee0a0" },
+  { id: "halloween", label: "Halloween", headline: "SPOOKY CUTE NAILS", offer: "Cute or creepy, your choice", price_text: "Halloween art available", bg: "#1c1033", accent: "#ff9f1c" },
+  { id: "christmas", label: "Christmas", headline: "HOLIDAY NAILS", offer: "Reds, gold glitter and winter art", price_text: "Book your holiday chair", bg: "#123524", accent: "#ffd166" },
+  { id: "tet", label: "Tết", headline: "HAPPY TET", offer: "Lucky red and gold nails", price_text: "Book early for Tet", bg: "#5c0f14", accent: "#ffd166" },
+];
+function adIdeas(salon, base) {
+  const name = salonCleanName(salon), link = bookingLink(salon, base);
+  const svc = db.prepare("SELECT name,price FROM services WHERE salon_id=? ORDER BY price DESC LIMIT 1").get(salon.id);
+  const svcName = svc ? svc.name : "Gel manicure";
+  return [
+    { title: "Lấp ghế thứ Hai–Năm (Facebook/Instagram)", channel: "Facebook + Instagram",
+      audience: "Nữ 25–54, bán kính 3–5 dặm quanh tiệm, quan tâm nail/beauty; loại khách đã đặt cuối tuần nếu có dữ liệu.",
+      budget: "Gợi ý thử 5–10 USD/ngày, chỉ chạy T2–T5, dừng nếu 3 ngày không có lịch đặt từ link.",
+      copy: `Weekday nail treat at ${name} 💅 Skip the weekend rush — book ${svcName.toLowerCase()} online in under a minute: ${link}` },
+    { title: "Tìm khách gần nhà (Google)", channel: "Google Search / Maps",
+      audience: "Người tìm “nail salon near me”, “gel manicure near me” trong bán kính quanh tiệm.",
+      budget: "Gợi ý thử 5–15 USD/ngày theo khu vực; ưu tiên giờ mở cửa của tiệm.",
+      copy: `${name} — ${svcName}, pedicures and nail art near you. See open times and book online: ${link}` },
+    { title: "Dịp lễ sắp tới (Facebook/Instagram)", channel: "Facebook + Instagram",
+      audience: "Nữ 18–54 quanh tiệm, chạy trước dịp lễ 10–14 ngày, nhắc đặt sớm vì ghế lễ nhanh hết.",
+      budget: "Gợi ý 10–20 USD/ngày trong 7 ngày trước lễ, tắt khi lịch đã kín.",
+      copy: `Holiday nails fill fast at ${name} 🎉 Reserve your chair early and arrive photo-ready: ${link}` },
+    { title: "Kéo khách cũ quay lại (khách đã đồng ý nhận tin)", channel: "SMS/Facebook tùy chọn",
+      audience: "Khách lặn 45+ ngày đã opt-in trong CRM; không nhắn khách chưa đồng ý.",
+      budget: "Không cần ngân sách quảng cáo nếu dùng tin nhắn đã opt-in; chi phí SMS theo Twilio của tiệm.",
+      copy: `Hi, we miss you at ${name}! Your next fresh set is waiting — pick a weekday time here: ${link} Reply STOP to opt out.` },
+  ];
+}
+// --- Banner PNG tự sinh phía máy chủ (không dependency): font bitmap 3x5/5x5 + QR đặt lịch ---
+const PNG_FONT = {
+  A:"010/101/111/101/101",B:"110/101/110/101/110",C:"011/100/100/100/011",D:"110/101/101/101/110",
+  E:"111/100/110/100/111",F:"111/100/110/100/100",G:"011/100/101/101/011",H:"101/101/111/101/101",
+  I:"111/010/010/010/111",J:"001/001/001/101/010",K:"101/110/100/110/101",L:"100/100/100/100/111",
+  M:"10001/11011/10101/10001/10001",N:"10001/11001/10101/10011/10001",O:"010/101/101/101/010",
+  P:"110/101/110/100/100",Q:"010/101/101/110/011",R:"110/101/110/101/101",S:"011/100/010/001/110",
+  T:"111/010/010/010/010",U:"101/101/101/101/111",V:"101/101/101/101/010",
+  W:"10001/10001/10101/11011/10001",X:"101/101/010/101/101",Y:"101/101/010/010/010",Z:"111/001/010/100/111",
+  "0":"111/101/101/101/111","1":"010/110/010/010/111","2":"110/001/010/100/111","3":"110/001/010/001/110",
+  "4":"101/101/111/001/001","5":"111/100/110/001/110","6":"011/100/110/101/010","7":"111/001/010/010/010",
+  "8":"010/101/010/101/010","9":"010/101/011/001/110","$":"011/110/010/011/110","%":"101/001/010/100/101",
+  ".":"000/000/000/000/010",",":"000/000/000/010/100","!":"010/010/010/000/010",":":"000/010/000/010/000",
+  "-":"000/000/111/000/000","/":"001/001/010/100/100","'":"010/010/000/000/000","&":"010/101/010/101/011",
+  "+":"000/010/111/010/000","(":"001/010/010/010/001",")":"100/010/010/010/100","?":"110/001/010/000/010",
+  " ":"000/000/000/000/000"};
+function hexRgb(hex, fallback) {
+  const m = String(hex || "").match(/^#([0-9a-f]{6})$/i);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function bannerPng(salon, base, opts = {}) {
+  const zlib = require("node:zlib");
+  const tpl = BANNER_TEMPLATES.find(t => t.id === opts.template_id) || BANNER_TEMPLATES[0];
+  const W = 1080, H = 1080;
+  const bg = hexRgb(opts.bg || tpl.bg, [43, 18, 48]);
+  const accent = hexRgb(opts.accent || tpl.accent, [255, 126, 182]);
+  const white = [255, 247, 251], dark = [42, 15, 32];
+  const px = Buffer.alloc(W * H * 3);
+  const setPx = (x, y, c) => { if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const i = (y * W + x) * 3; px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; };
+  const rect = (x, y, w, h, c) => { for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) setPx(xx, yy, c); };
+  const circle = (cx, cy, r, c) => { for (let y = cy - r; y < cy + r; y++) for (let x = cx - r; x < cx + r; x++)
+    if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) setPx(x, y, c); };
+  for (let y = 0; y < H; y++) {
+    const t = y / H;
+    const c = bg.map((v, i) => Math.round(v * (1 - t * 0.45) + accent[i] * t * 0.28));
+    rect(0, y, W, 1, c);
+  }
+  circle(930, 130, 210, accent); circle(90, 960, 170, accent);
+  rect(64, 64, W - 128, H - 128, white);
+  rect(64, 64, W - 128, 18, accent); rect(64, H - 82, W - 128, 18, accent);
+  const clean = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase().replace(/[^A-Z0-9 $%.,!:\-/'&+()?]/g, " ").replace(/\s+/g, " ").trim();
+  const textWidth = (s, scale) => [...s].reduce((a, ch) => a + ((PNG_FONT[ch] || PNG_FONT[" "]).split("/")[0].length + 1) * scale, 0) - scale;
+  const drawText = (s, cx, y, scale, c) => {
+    let x = Math.round(cx - textWidth(s, scale) / 2);
+    for (const ch of s) {
+      const glyph = (PNG_FONT[ch] || PNG_FONT[" "]).split("/");
+      glyph.forEach((row, ry) => { [...row].forEach((bit, rx) => {
+        if (bit === "1") rect(x + rx * scale, y + ry * scale, scale, scale, c); }); });
+      x += (glyph[0].length + 1) * scale;
+    }
+    return y + 5 * scale;
+  };
+  const wrap = (s, scale, maxW) => {
+    const words = clean(s).split(" ").filter(Boolean), lines = []; let line = "";
+    for (const w of words) {
+      const next = line ? line + " " + w : w;
+      if (textWidth(next, scale) > maxW && line) { lines.push(line); line = w; } else line = next;
+    }
+    if (line) lines.push(line);
+    return lines.slice(0, 4);
+  };
+  const salonName = clean(salonCleanName(salon)).slice(0, 34);
+  drawText(salonName, W / 2, 128, salonName.length > 22 ? 9 : 12, dark);
+  rect(W / 2 - 90, 228, 180, 10, accent);
+  const headline = clean(opts.headline || tpl.headline).slice(0, 60);
+  let hScale = 20;
+  while (hScale > 10 && wrap(headline, hScale, 860).length > 2) hScale -= 2;
+  let y = 288;
+  for (const line of wrap(headline, hScale, 860)) y = drawText(line, W / 2, y, hScale, dark) + 22;
+  const offer = clean(opts.offer || tpl.offer).slice(0, 90);
+  y += 18;
+  for (const line of wrap(offer, 11, 820)) y = drawText(line, W / 2, y, 11, [90, 55, 80]) + 18;
+  const price = clean(opts.price_text || tpl.price_text).slice(0, 44);
+  const pw = Math.min(860, textWidth(price, 12) + 90);
+  rect(Math.round(W / 2 - pw / 2), 688, pw, 92, accent);
+  let priceScale = 12; while (priceScale > 6 && textWidth(price, priceScale) > pw - 60) priceScale--;
+  drawText(price, W / 2, 688 + Math.round((92 - 5 * priceScale) / 2), priceScale, dark);
+  // QR đặt lịch góc dưới phải + chữ quét đặt lịch
+  const link = bookingLink(salon, base);
+  try {
+    const qr = qrMatrix(link), qx = 760, qy = 812, cell = Math.floor(180 / (qr.size + 8));
+    rect(qx - 14, qy - 14, cell * (qr.size + 8) + 28, cell * (qr.size + 8) + 28, [255, 255, 255]);
+    for (let ry = 0; ry < qr.size; ry++) for (let rx = 0; rx < qr.size; rx++)
+      if (qr.modules[ry][rx]) rect(qx + (rx + 4) * cell, qy + (ry + 4) * cell, cell, cell, [0, 0, 0]);
+  } catch (e) { /* link quá dài thì bỏ QR, vẫn còn chữ link */ }
+  drawText("SCAN TO BOOK", 360, 848, 11, dark);
+  const shortLink = clean(link.replace(/^https?:\/\//, "")).slice(0, 42);
+  let linkScale = 8; while (linkScale > 4 && textWidth(shortLink, linkScale) > 580) linkScale--;
+  drawText(shortLink, 360, 936, linkScale, [90, 55, 80]);
+  // Đóng gói PNG: IHDR + IDAT (zlib) + IEND, CRC32 tự tính.
+  const crcTable = [];
+  for (let n = 0; n < 256; n++) { let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
+  const crc32 = (buf) => { let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4);
+  ihdr[8] = 8; ihdr[9] = 2; // 8-bit RGB
+  const raw = Buffer.alloc(H * (1 + W * 3));
+  for (let yy = 0; yy < H; yy++) px.copy(raw, yy * (1 + W * 3) + 1, yy * W * 3, (yy + 1) * W * 3);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level: 6 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
 function salonState(salonId, role) {
@@ -1015,6 +1300,13 @@ function salonState(salonId, role) {
     text: v11.waitlist_waiting + " khách đang trong danh sách chờ — có chỗ hủy là hệ thống tự mời" });
   if (v11.missed_call_rescued_7d) alerts.push({ level:"green", tab:"inbox",
     text: "Đã cứu " + v11.missed_call_rescued_7d + " cuộc gọi nhỡ trong 7 ngày qua" });
+  const mkt = marketingMetrics(salonId);
+  if (mkt.reviews_bad_unanswered) alerts.push({ level:"red", tab:"marketing",
+    text: mkt.reviews_bad_unanswered + " review xấu 1–2 sao chưa trả lời — xử lý sớm, mời khách liên hệ riêng" });
+  if (mkt.posts_pending) alerts.push({ level:"gold", tab:"marketing",
+    text: mkt.posts_pending + " bài đăng đang chờ chủ duyệt 1 chạm" });
+  if (mkt.posts_due_24h) alerts.push({ level:"gold", tab:"marketing",
+    text: mkt.posts_due_24h + " bài tới giờ đăng trong 24 giờ tới — copy đăng lên fanpage/Google" });
   if (freeTechs.length && !queue.length) alerts.push({ level:"green", tab:"queue",
     text: freeTechs.length + " thợ đang rảnh, chưa có khách chờ — ghế trống giờ thấp điểm" });
   state.owner_home = {
@@ -1027,7 +1319,7 @@ function salonState(salonId, role) {
     lapsed: state.dashboard.lapsed, queued_messages: queuedMsgs, online_today: onlineToday,
     free_techs: freeTechs, rebook_due: rebookDue, alerts,
     popular_service_ids: popularServiceIds,
-    payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets), v11,
+    payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets), v11, marketing: mkt,
     sample_note: liveTickets.length < 10 ? "Dữ liệu còn ít ("+liveTickets.length+" bill) — số so sánh chỉ để tham khảo." : "",
   };
   if (role === "tech") { delete state.owner_home; } else state.payroll = payroll; // thợ không xem lương người khác
@@ -1100,7 +1392,7 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "1.1.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "1.2.0" });
     // --- v0.9: trang đặt lịch online công khai (tiếng Anh cho khách cuối) ---
     if (/^\/(api\/)?book\/[^/]+$/.test(p)) {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
@@ -2200,6 +2492,123 @@ const handler = async (req, res) => {
       db.prepare("UPDATE waitlist_offers SET status='expired' WHERE waitlist_id=? AND status='offered'").run(w.id);
       audit(user, "Hủy khách danh sách chờ", w.name);
       return json(res, 200, { ok: true });
+    }
+    // --- v1.2: module Marketing (chủ/lễ tân, thợ không xem) ---
+    if (p === "/api/marketing" || p.startsWith("/api/marketing/")) {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được module Marketing của tiệm." });
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+      const base = requestBase(req);
+      const postView = (r) => ({ ...r, when_text: fmtWhen(r.scheduled_at, salon.timezone) });
+      if (p === "/api/marketing" && req.method === "GET") {
+        let posts = db.prepare("SELECT * FROM marketing_posts WHERE salon_id=? ORDER BY scheduled_at ASC LIMIT 120").all(S);
+        if (!posts.length) {
+          generateMarketingPosts(salon, base, { weeks: 4 });
+          audit(user, "Sinh lịch đăng bài marketing", "4 tuần mẫu theo mùa/giờ thấp điểm");
+          posts = db.prepare("SELECT * FROM marketing_posts WHERE salon_id=? ORDER BY scheduled_at ASC LIMIT 120").all(S);
+        }
+        return json(res, 200, {
+          posts: posts.map(postView),
+          reviews: db.prepare("SELECT * FROM marketing_reviews WHERE salon_id=? ORDER BY created_at DESC LIMIT 80").all(S),
+          templates: BANNER_TEMPLATES, ad_ideas: adIdeas(salon, base), metrics: marketingMetrics(S),
+          booking_link: bookingLink(salon, base),
+          note: "Chưa nối API Facebook/Instagram/Google: bài đã duyệt thì bấm Copy rồi đăng tay lên fanpage/Google. Hệ thống không tự đăng thay.",
+          review_rules: "Luật sạch: không review giả, không lọc review, không thưởng đổi review. Trả lời mọi review bằng giọng lịch sự, review xấu mời khách liên hệ riêng với chủ.",
+        });
+      }
+      if (p === "/api/marketing/posts/generate" && req.method === "POST") {
+        const created = generateMarketingPosts(salon, base, { weeks: b.weeks, include_tet: !!b.include_tet });
+        audit(user, "Sinh lịch đăng bài marketing", `thêm ${created} bài${b.include_tet ? " · có Tết" : ""}`);
+        return json(res, 201, { ok: true, created,
+          message: created ? `Đã sinh thêm ${created} bài chờ duyệt.` : "Lịch đã có đủ bài mẫu trong khoảng này, không sinh trùng." });
+      }
+      if (p === "/api/marketing/posts" && req.method === "POST") {
+        const content = String(b.content || "").trim();
+        if (!content) return json(res, 400, { error: "Nhập nội dung bài đăng trước." });
+        const channel = MKT_CHANNELS.includes(b.channel) ? b.channel : "facebook";
+        const scheduled = Number.isFinite(+b.scheduled_at) && +b.scheduled_at > 0 ? Math.round(+b.scheduled_at) : Date.now() + 86400000;
+        const pid = id("mkt_");
+        db.prepare(`INSERT INTO marketing_posts(id,salon_id,channel,title,content,scheduled_at,status,template_key,date_str,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,'pending','manual',?,?,?)`)
+          .run(pid, S, channel, String(b.title || "Bài tự soạn").trim().slice(0, 120), content.slice(0, 4000),
+            scheduled, salonDateStr(salon.timezone, scheduled), now(), now());
+        audit(user, "Thêm bài marketing", `${channel} · ${fmtWhen(scheduled, salon.timezone)}`);
+        return json(res, 201, { ok: true, id: pid });
+      }
+      m = p.match(/^\/api\/marketing\/posts\/([^/]+)$/);
+      if (m && (req.method === "PATCH" || req.method === "DELETE")) {
+        const post = db.prepare("SELECT * FROM marketing_posts WHERE id=? AND salon_id=?").get(m[1], S);
+        if (!post) return json(res, 404, { error: "Không thấy bài đăng này trong tiệm." });
+        if (req.method === "DELETE") {
+          db.prepare("DELETE FROM marketing_posts WHERE id=?").run(post.id);
+          audit(user, "Xóa bài marketing", post.title || post.channel);
+          return json(res, 200, { ok: true });
+        }
+        const status = b.status !== undefined ? String(b.status) : post.status;
+        if (!MKT_POST_STATUSES.includes(status))
+          return json(res, 400, { error: "Trạng thái bài không hợp lệ: draft, pending, approved, posted hoặc rejected." });
+        const content = b.content !== undefined ? String(b.content).trim() : post.content;
+        if (!content) return json(res, 400, { error: "Nội dung bài không được trống." });
+        const channel = b.channel !== undefined
+          ? (MKT_CHANNELS.includes(b.channel) ? b.channel : null) : post.channel;
+        if (!channel) return json(res, 400, { error: "Kênh đăng chỉ là facebook, instagram hoặc google." });
+        const scheduled = b.scheduled_at !== undefined && Number.isFinite(+b.scheduled_at)
+          ? Math.round(+b.scheduled_at) : post.scheduled_at;
+        db.prepare("UPDATE marketing_posts SET content=?,channel=?,scheduled_at=?,status=?,posted_at=?,updated_at=? WHERE id=?")
+          .run(content.slice(0, 4000), channel, scheduled, status,
+            status === "posted" ? (post.posted_at || Date.now()) : post.posted_at, now(), post.id);
+        if (status !== post.status)
+          audit(user, status === "approved" ? "Duyệt bài marketing"
+            : status === "rejected" ? "Từ chối bài marketing"
+            : status === "posted" ? "Đánh dấu đã đăng bài marketing" : "Đổi trạng thái bài marketing",
+            `${post.title || channel} · ${channel}`);
+        else audit(user, "Sửa bài marketing", post.title || channel);
+        return json(res, 200, { ok: true, id: post.id, status });
+      }
+      if (p === "/api/marketing/reviews" && req.method === "POST") {
+        const stars = Math.round(+b.stars);
+        if (!(stars >= 1 && stars <= 5)) return json(res, 400, { error: "Số sao phải từ 1 đến 5." });
+        const source = MKT_REVIEW_SOURCES.includes(b.source) ? b.source : "google";
+        const author = String(b.author || "").trim().slice(0, 80);
+        const rid = id("rev_");
+        const draft = reviewReplyDraft(salon, stars, author);
+        db.prepare(`INSERT INTO marketing_reviews(id,salon_id,source,stars,author,body,reply_draft,status,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,'draft',?,?)`)
+          .run(rid, S, source, stars, author, String(b.body || "").trim().slice(0, 2000), draft, now(), now());
+        audit(user, "Nhập review khách", `${stars} sao · ${source}${author ? " · " + author : ""}`);
+        return json(res, 201, { ok: true, id: rid, reply_draft: draft,
+          warning: stars <= 2 ? "Review xấu 1–2 sao: trả lời xin lỗi lịch sự, mời khách liên hệ riêng với chủ, không tranh cãi công khai." : "" });
+      }
+      m = p.match(/^\/api\/marketing\/reviews\/([^/]+)$/);
+      if (m && (req.method === "PATCH" || req.method === "DELETE")) {
+        const review = db.prepare("SELECT * FROM marketing_reviews WHERE id=? AND salon_id=?").get(m[1], S);
+        if (!review) return json(res, 404, { error: "Không thấy review này trong tiệm." });
+        if (req.method === "DELETE") {
+          db.prepare("DELETE FROM marketing_reviews WHERE id=?").run(review.id);
+          audit(user, "Xóa review đã nhập", `${review.stars} sao · ${review.author || review.source}`);
+          return json(res, 200, { ok: true });
+        }
+        const status = b.status !== undefined ? String(b.status) : review.status;
+        if (!["draft", "approved", "posted"].includes(status))
+          return json(res, 400, { error: "Trạng thái review chỉ là draft, approved hoặc posted." });
+        const draft = b.reply_draft !== undefined ? String(b.reply_draft).trim() : review.reply_draft;
+        if (!draft) return json(res, 400, { error: "Câu trả lời review không được trống." });
+        db.prepare("UPDATE marketing_reviews SET reply_draft=?,status=?,replied_at=?,updated_at=? WHERE id=?")
+          .run(draft.slice(0, 2000), status,
+            status === "posted" ? (review.replied_at || Date.now()) : review.replied_at, now(), review.id);
+        audit(user, status === "posted" ? "Đánh dấu đã trả lời review"
+          : status === "approved" ? "Duyệt câu trả lời review" : "Sửa câu trả lời review",
+          `${review.stars} sao · ${review.author || review.source}`);
+        return json(res, 200, { ok: true, id: review.id, status });
+      }
+      if (p === "/api/marketing/banner.png" && req.method === "POST") {
+        const png = bannerPng(salon, base, b);
+        audit(user, "Tải banner marketing PNG", String(b.template_id || "weekday"));
+        res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length,
+          "Content-Disposition": `attachment; filename="banner-${String(b.template_id || "weekday").replace(/[^a-z0-9-]/gi, "")}.png"`,
+          "X-Content-Type-Options": "nosniff" });
+        return res.end(png);
+      }
+      return json(res, 404, { error: "Không có đường dẫn marketing này." });
     }
     return json(res, 404, { error: "Không có đường dẫn này." });
   } catch (e) {

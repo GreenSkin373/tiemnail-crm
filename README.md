@@ -16,3 +16,6 @@ Bản v0.6: tab Nhân viên (chủ tạo/khóa tài khoản lễ tân, thợ; đ
 Ban v0.8: man hinh chu toi uu cho chu tiem (so lieu hom nay, viec can xu ly, nut nhanh tren dien thoai).
 
 Bản v1.0: đặt lịch online cho khách tại /book/lotus-nail-spa (tiếng Anh, chọn dịch vụ/thợ/giờ trống thật) + giờ làm việc thợ (ca tuần, ngày nghỉ, ngoài ca không chia turn/đặt lịch). Chủ copy link, bật/tắt và khai ca trong tab Đặt lịch online. Gói chạy thật: tiemnail-crm-backend-v1.0.tar.gz.
+
+## v1.2 — Module Marketing
+Tab Marketing (chủ/lễ tân): lịch đăng bài Facebook/Instagram/Google mẫu tiếng Anh theo giờ thấp điểm + dịp lễ Mỹ (thêm Tết theo lựa chọn), chủ duyệt 1 chạm rồi copy đăng tay (chưa tự đăng qua API mạng xã hội); 9 mẫu banner PNG 1080×1080 sửa chữ/màu, tự điền tên tiệm + QR đặt lịch; hộp thư review soạn sẵn câu trả lời tiếng Anh theo số sao, review xấu được cảnh báo, luật sạch không review giả/lọc review; ý tưởng quảng cáo giờ thấp điểm kèm ngân sách gợi ý (chủ tự trả ngân sách quảng cáo). Số bài đã đăng/review đã trả lời/điểm sao trung bình hiện trên màn hình chủ + pilot.
