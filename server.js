@@ -310,6 +310,346 @@ function runReminders(nowMs = Date.now()) {
 }
 setInterval(() => { try { runReminders(); } catch (e) { console.error("reminder engine", e); } }, 60 * 1000);
 
+// QR encoder tối giản: byte mode, ECC M, version 1-10, tự sinh không gọi dịch vụ ngoài.
+const QR_M = { // version: [tổng codeword, ec mỗi block, số block, alignment centers, remainder bits]
+ 1:[26,10,1,[],0],2:[44,16,1,[6,18],7],3:[70,26,1,[6,22],7],4:[100,18,2,[6,26],7],
+ 5:[134,24,2,[6,30],7],6:[172,16,4,[6,34],7],7:[196,18,4,[6,22,38],0],
+ 8:[242,22,4,[6,24,42],0],9:[292,22,5,[6,26,46],0],10:[346,26,5,[6,28,50],0]};
+const GF_EXP=new Array(512),GF_LOG=new Array(256);
+for(let i=0,x=1;i<255;i++){GF_EXP[i]=x;GF_LOG[x]=i;x<<=1;if(x&0x100)x^=0x11d}
+for(let i=255;i<512;i++)GF_EXP[i]=GF_EXP[i-255];
+const gfMul=(a,b)=>a&&b?GF_EXP[GF_LOG[a]+GF_LOG[b]]:0;
+function rsGen(n){const res=new Array(n).fill(0);res[n-1]=1;let root=1;
+ for(let i=0;i<n;i++){for(let j=0;j<res.length;j++){res[j]=gfMul(res[j],root);if(j+1<res.length)res[j]^=res[j+1]}root=gfMul(root,2)}return res}
+function rsEc(data,n){const g=rsGen(n),res=new Array(n).fill(0);
+ for(const d of data){const f=d^res.shift();res.push(0);
+  for(let i=0;i<n;i++)res[i]^=gfMul(g[i],f)}return res}
+function qrMatrix(text){
+ const bytes=[...Buffer.from(text,"utf8")];
+ let version=0,dataCw=0;
+ for(let v=1;v<=10;v++){const[total,ec,blocks]=QR_M[v];const dc=total-ec*blocks;
+  const headerBits=v<10?12:20;
+  if(headerBits+bytes.length*8<=dc*8){version=v;dataCw=dc;break}}
+ if(!version)throw new Error("Nội dung quá dài để tạo QR");
+ const bits=[];const push=(val,len)=>{for(let i=len-1;i>=0;i--)bits.push((val>>i)&1)};
+ push(0b0100,4);push(bytes.length,version<10?8:16);
+ for(const b of bytes)push(b,8);
+ push(0,Math.min(4,dataCw*8-bits.length));
+ while(bits.length%8)bits.push(0);
+ const data=[];for(let i=0;i<bits.length;i+=8)data.push(parseInt(bits.slice(i,i+8).join(""),2));
+ for(let pad=0xec;data.length<dataCw;pad^=0xec^0x11)data.push(pad);
+ const[,ecLen,nBlocks]=QR_M[version];
+ const shortLen=Math.floor(dataCw/nBlocks),longCount=dataCw%nBlocks;
+ const blocks=[];let pos=0;
+ for(let i=0;i<nBlocks;i++){const len=shortLen+(i>=nBlocks-longCount?1:0);
+  const block=data.slice(pos,pos+len);pos+=len;blocks.push({data:block,ec:rsEc(block,ecLen)})}
+ const final=[];
+ for(let i=0;i<shortLen+1;i++)for(const b of blocks)if(i<b.data.length)final.push(b.data[i]);
+ for(let i=0;i<ecLen;i++)for(const b of blocks)final.push(b.ec[i]);
+ const size=17+4*version;
+ const mod=Array.from({length:size},()=>new Array(size).fill(null));
+ const set=(x,y,v)=>{if(x>=0&&x<size&&y>=0&&y<size)mod[y][x]=v};
+ const finder=(x0,y0)=>{for(let dy=-1;dy<8;dy++)for(let dx=-1;dx<8;dx++){
+   const ring=Math.max(Math.abs(dx-3),Math.abs(dy-3));
+   set(x0+dx,y0+dy,ring===3||ring<=1?1:0)}};
+ finder(0,0);finder(size-7,0);finder(0,size-7);
+ for(let i=8;i<size-8;i++){set(i,6,i%2===0?1:0);set(6,i,i%2===0?1:0)}
+ const centers=QR_M[version][3];
+ for(const cy of centers)for(const cx of centers){
+   if((cx<9&&cy<9)||(cx>size-10&&cy<9)||(cx<9&&cy>size-10))continue;
+   for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
+     set(cx+dx,cy+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1?1:0)}
+ set(8,size-8,1); // dark module
+ // chừa vùng format
+ for(let i=0;i<9;i++){if(mod[8][i]===null)mod[8][i]=0;if(mod[i][8]===null)mod[i][8]=0}
+ for(let i=0;i<8;i++){if(mod[8][size-1-i]===null)mod[8][size-1-i]=0;if(mod[size-1-i][8]===null)mod[size-1-i][8]=0}
+ if(version>=7){for(let i=0;i<6;i++)for(let j=0;j<3;j++){mod[i][size-11+j]=0;mod[size-11+j][i]=0}}
+ // đặt dữ liệu zigzag + mask 2 (cột % 3 == 0)
+ const dataBits=[];for(const cw of final)for(let i=7;i>=0;i--)dataBits.push((cw>>i)&1);
+ for(let i=0;i<QR_M[version][4];i++)dataBits.push(0);
+ let bi=0,up=true;
+ for(let x=size-1;x>0;x-=2){
+   if(x===6)x--;
+   for(let n=0;n<size;n++){
+     const y=up?size-1-n:n;
+     for(const xx of [x,x-1]){
+       if(mod[y][xx]===null){
+         let bit=bi<dataBits.length?dataBits[bi++]:0;
+         if(xx%3===0)bit^=1;
+         mod[y][xx]=bit;
+       }
+     }
+   }
+   up=!up;
+ }
+ // format info: ECC M = 00, mask 2 = 010 -> data 00010
+ const fmtData=0b00010;let rem=fmtData;
+ for(let i=0;i<10;i++)rem=(rem<<1)^(((rem>>9)&1)?0x537:0);
+ const fmt=((fmtData<<10)|rem)^0x5412;
+ const getBit=(x,i)=>(x>>>i)&1;
+ for(let i=0;i<=5;i++)mod[i][8]=getBit(fmt,i);
+ mod[7][8]=getBit(fmt,6);mod[8][8]=getBit(fmt,7);mod[8][7]=getBit(fmt,8);
+ for(let i=9;i<15;i++)mod[8][14-i]=getBit(fmt,i);
+ for(let i=0;i<8;i++)mod[8][size-1-i]=getBit(fmt,i);
+ for(let i=8;i<15;i++)mod[size-15+i][8]=getBit(fmt,i);
+ mod[size-8][8]=1;
+ if(version>=7){let r=version;for(let i=0;i<12;i++)r=(r<<1)^(((r>>11)&1)?0x1f25:0);
+   const vb=(version<<12)|r;
+   for(let i=0;i<18;i++){const bit=(vb>>i)&1;
+     mod[Math.floor(i/3)][size-11+(i%3)]=bit;mod[size-11+(i%3)][Math.floor(i/3)]=bit}}
+ return {version,size,modules:mod};
+}
+function qrSvg(text,px=320){
+ const{size,modules}=qrMatrix(text);const q=4,cell=px/(size+2*q);let rects="";
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++)if(modules[y][x])
+   rects+=`<rect x="${((x+q)*cell).toFixed(2)}" y="${((y+q)*cell).toFixed(2)}" width="${cell.toFixed(2)}" height="${cell.toFixed(2)}"/>`;
+ return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 ${px} ${px}"><rect width="${px}" height="${px}" fill="#fff"/><g fill="#000">${rects}</g></svg>`;
+}
+
+
+// --- v1.0: dễ chốt với chủ tiệm — wizard, tiền bị rò, pilot, QR, review, SMS, CSV ---
+addColumn("salons", "google_review_url", "google_review_url TEXT DEFAULT ''");
+addColumn("salons", "pilot_started_at", "pilot_started_at INTEGER");
+addColumn("salons", "setup_done", "setup_done INTEGER NOT NULL DEFAULT 0");
+addColumn("salons", "twilio_account_sid", "twilio_account_sid TEXT DEFAULT ''");
+addColumn("salons", "twilio_from_number", "twilio_from_number TEXT DEFAULT ''");
+addColumn("salons", "twilio_token_enc", "twilio_token_enc TEXT DEFAULT ''");
+addColumn("messages", "sent_at", "sent_at TEXT");
+addColumn("messages", "provider_sid", "provider_sid TEXT DEFAULT ''");
+addColumn("messages", "send_error", "send_error TEXT DEFAULT ''");
+
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", quoted = false;
+  const s = String(text || "").replace(/^\uFEFF/, "");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) {
+      if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && s[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some(x => String(x).trim() !== "")) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some(x => String(x).trim() !== "")) rows.push(row);
+  return rows;
+}
+const csvCell = (x) => '"' + String(x ?? "").replace(/"/g, '""') + '"';
+const toCSV = (rows) => rows.map(r => r.map(csvCell).join(",")).join("\n") + "\n";
+
+// Secret Twilio mã hóa AES-256-GCM phía máy chủ, không bao giờ trả qua API/log.
+// Khóa từ APP_SECRET (nên đặt trên VPS); thiếu thì suy từ DB_PATH để demo chạy được.
+function secretKey() {
+  return crypto.createHash("sha256").update(process.env.APP_SECRET || ("tiemnail:" + DB_PATH)).digest();
+}
+function encryptSecret(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", secretKey(), iv);
+  const enc = Buffer.concat([cipher.update(String(plain), "utf8"), cipher.final()]);
+  return [iv.toString("base64"), cipher.getAuthTag().toString("base64"), enc.toString("base64")].join(".");
+}
+function decryptSecret(stored) {
+  try {
+    const [iv, tag, enc] = String(stored || "").split(".").map(x => Buffer.from(x, "base64"));
+    const decipher = crypto.createDecipheriv("aes-256-gcm", secretKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
+  } catch { return ""; }
+}
+function twilioConfig(salonId) {
+  const s = db.prepare("SELECT twilio_account_sid,twilio_from_number,twilio_token_enc FROM salons WHERE id=?").get(salonId);
+  if (!s || !s.twilio_account_sid || !s.twilio_from_number || !s.twilio_token_enc) return null;
+  const token = decryptSecret(s.twilio_token_enc);
+  if (!token) return null;
+  return { accountSid: s.twilio_account_sid, from: s.twilio_from_number, token };
+}
+// Gửi 1 SMS qua Twilio. TWILIO_MOCK=1 chỉ dùng trong test tự động, không gửi thật.
+async function sendSms(salonId, toPhone, body) {
+  const cfg = twilioConfig(salonId);
+  if (!cfg) throw new Error("Chưa cấu hình Twilio cho tiệm này.");
+  const to = normPhone(toPhone);
+  if (to.length < 10) throw new Error("Số điện thoại khách không hợp lệ để gửi SMS.");
+  if (process.env.TWILIO_MOCK === "1") return { sid: "SM_mock_" + crypto.randomBytes(6).toString("hex"), mock: true };
+  const form = new URLSearchParams({ To: "+1" + to.slice(-10), From: cfg.from, Body: body });
+  const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.accountSid)}/Messages.json`, {
+    method: "POST",
+    headers: { Authorization: "Basic " + Buffer.from(cfg.accountSid + ":" + cfg.token).toString("base64"),
+      "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Twilio từ chối gửi: " + (data.message || ("HTTP " + r.status)));
+  return { sid: data.sid || "" };
+}
+async function sendQueuedMessages(salonId, limit = 50) {
+  if (!twilioConfig(salonId))
+    return { configured: false, sent: 0, failed: 0, skipped: 0,
+      message: "Chưa cấu hình Twilio — tin vẫn nằm hàng đợi, chưa gửi thật." };
+  const rows = db.prepare(`SELECT m.*, c.phone, c.sms_opt_in FROM messages m
+    LEFT JOIN customers c ON c.id=m.customer_id
+    WHERE m.salon_id=? AND m.status='queued' ORDER BY m.created_at ASC LIMIT ?`).all(salonId, limit);
+  let sent = 0, failed = 0, skipped = 0;
+  for (const m of rows) {
+    if (!m.phone || !m.sms_opt_in) {
+      db.prepare("UPDATE messages SET status='skipped',send_error=? WHERE id=?")
+        .run(!m.phone ? "Khách không có số điện thoại" : "Khách chưa đồng ý nhận tin", m.id);
+      skipped++; continue;
+    }
+    try {
+      const r = await sendSms(salonId, m.phone, m.body);
+      db.prepare("UPDATE messages SET status='sent',sent_at=?,provider_sid=?,send_error='' WHERE id=?")
+        .run(now(), r.sid, m.id);
+      sent++;
+    } catch (e) {
+      db.prepare("UPDATE messages SET status='failed',send_error=? WHERE id=?")
+        .run(String(e.message || e).slice(0, 300), m.id);
+      failed++;
+    }
+  }
+  return { configured: true, sent, failed, skipped };
+}
+
+// Màn hình "Tiền bị rò": ước tính từ dữ liệu thật của tiệm, giả định ghi rõ, không hứa doanh số.
+function leakAudit(salonId) {
+  const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(salonId);
+  const tz = salon.timezone || "America/Chicago";
+  const tickets = db.prepare("SELECT * FROM tickets WHERE salon_id=? AND voided_at IS NULL").all(salonId);
+  const services = db.prepare("SELECT * FROM services WHERE salon_id=?").all(salonId);
+  const avgTicket = tickets.length ? tickets.reduce((a, k) => a + k.amount, 0) / tickets.length
+    : (services.length ? services.reduce((a, s) => a + s.price, 0) / services.length : 55);
+  const techs = db.prepare("SELECT * FROM techs WHERE salon_id=? AND status<>'off'").all(salonId);
+  // Ghế trống giờ thấp điểm 7 ngày tới: thứ Hai–Năm, 9:00–16:00 giờ tiệm.
+  let capacityHours = 0, bookedHours = 0;
+  for (let d = 0; d < 7; d++) {
+    const dateStr = salonDateStr(tz, Date.now() + d * 86400000);
+    const wd = weekdayOf(dateStr);
+    if (wd < 1 || wd > 4) continue;
+    const [y, mo, dd] = dateStr.split("-").map(Number);
+    const winStart = epochFromZoned(tz, y, mo, dd, 9, 0), winEnd = epochFromZoned(tz, y, mo, dd, 16, 0);
+    for (const t of techs) {
+      const shift = techShiftOn(salonId, t.id, dateStr);
+      if (shift.off) continue;
+      const sStart = Math.max(winStart, epochFromZoned(tz, y, mo, dd, Math.floor(shift.start_min / 60), shift.start_min % 60));
+      const sEnd = Math.min(winEnd, epochFromZoned(tz, y, mo, dd, Math.floor(shift.end_min / 60), shift.end_min % 60));
+      if (sEnd <= sStart) continue;
+      capacityHours += (sEnd - sStart) / 3600000;
+      const appts = db.prepare(`SELECT starts_at,ends_at FROM appointments WHERE salon_id=? AND tech_id=?
+        AND status IN ('booked','confirmed') AND starts_at IS NOT NULL AND starts_at<? AND ends_at>?`)
+        .all(salonId, t.id, winEnd, winStart);
+      for (const a of appts)
+        bookedHours += Math.max(0, Math.min(a.ends_at, sEnd) - Math.max(a.starts_at, sStart)) / 3600000;
+    }
+  }
+  const emptyHours = Math.max(0, capacityHours - bookedHours);
+  const chairHourValue = avgTicket; // giả định 1 ghế-giờ ≈ 1 ticket trung bình
+  const customers = db.prepare("SELECT * FROM customers WHERE salon_id=?").all(salonId)
+    .map(c => ({ ...c, last_visit_days: lastVisitDays(c) }));
+  const lapsed = customers.filter(c => c.last_visit_days >= 45);
+  const lapsedOptIn = lapsed.filter(c => c.sms_opt_in && c.phone);
+  const unconfirmed = db.prepare(`SELECT COUNT(*) c FROM appointments WHERE salon_id=?
+    AND status='booked' AND starts_at>?`).get(salonId, Date.now()).c;
+  const noshow30 = db.prepare(`SELECT COUNT(*) c FROM appointments WHERE salon_id=?
+    AND status='noshow' AND starts_at>=?`).get(salonId, Date.now() - 30 * 86400000).c;
+  const queued = db.prepare("SELECT COUNT(*) c FROM messages WHERE salon_id=? AND status='queued'").get(salonId).c;
+  const smsConfigured = !!twilioConfig(salonId);
+  const items = [
+    { key: "empty_chairs", title: "Ghế trống giờ thấp điểm (T2–T5, 9h–16h, 7 ngày tới)",
+      detail: `${emptyHours.toFixed(1)} ghế-giờ trống trên ${capacityHours.toFixed(0)} ghế-giờ có thợ`,
+      gross_usd: Math.round(emptyHours * chairHourValue),
+      realistic_usd: Math.round(emptyHours * chairHourValue * 0.25),
+      assumption: "Lấp được 25% ghế trống bằng đặt online + tin kéo khách giờ thấp điểm; 1 ghế-giờ ≈ 1 ticket trung bình.",
+      action_tab: "online", action_label: "Bật đặt lịch online + in QR" },
+    { key: "lapsed", title: "Khách lặn quá 45 ngày chưa quay lại",
+      detail: `${lapsed.length} khách lặn, ${lapsedOptIn.length} khách đã đồng ý nhận tin`,
+      gross_usd: Math.round(lapsedOptIn.length * avgTicket),
+      realistic_usd: Math.round(lapsedOptIn.length * avgTicket * 0.2),
+      assumption: "20% khách lặn được nhắn quay lại trong tháng đầu; mỗi khách 1 ticket trung bình.",
+      action_tab: "winback", action_label: "Kéo khách lặn" },
+    { key: "noshow", title: "No-show 30 ngày qua + lịch chưa xác nhận",
+      detail: `${noshow30} no-show trong 30 ngày, ${unconfirmed} lịch sắp tới chưa xác nhận`,
+      gross_usd: Math.round((noshow30 + unconfirmed) * avgTicket),
+      realistic_usd: Math.round(noshow30 * avgTicket * 0.5 + unconfirmed * avgTicket * 0.15),
+      assumption: "Nhắc hẹn tự động giảm 50% no-show; 15% lịch chưa xác nhận có nguy cơ trống ghế.",
+      action_tab: "appointments", action_label: "Xem lịch chưa xác nhận" },
+    { key: "queued_sms", title: "Tin nhắn đang chờ chưa gửi được",
+      detail: smsConfigured ? `${queued} tin trong hàng đợi, Twilio đã cấu hình` : `${queued} tin trong hàng đợi, chưa cấu hình Twilio nên chưa gửi thật`,
+      gross_usd: 0, realistic_usd: 0,
+      assumption: "Không quy tiền trực tiếp; đây là tin xác nhận/nhắc/review/kéo khách đang bị kẹt.",
+      action_tab: "setup", action_label: "Cấu hình gửi SMS" },
+  ];
+  return { avg_ticket: Math.round(avgTicket * 100) / 100, bills_sample: tickets.length,
+    empty_chair_hours_week: Math.round(emptyHours * 10) / 10,
+    capacity_chair_hours_week: Math.round(capacityHours),
+    lapsed_count: lapsed.length, lapsed_optin_count: lapsedOptIn.length,
+    unconfirmed, noshow_30d: noshow30, queued_messages: queued, sms_configured: smsConfigured,
+    google_review_url_set: !!(salon.google_review_url || "").trim(),
+    items,
+    total_realistic_month_usd: items.reduce((a, x) => a + (x.key === "empty_chairs" ? x.realistic_usd * 4 : x.realistic_usd), 0),
+    note: "Ước tính từ dữ liệu của chính tiệm với giả định ghi ở từng dòng. Đây không phải cam kết doanh số; pilot 14–30 ngày sẽ đo số thật trước/sau." };
+}
+
+// Đo pilot trước/sau mốc chủ chốt: so cùng độ dài kỳ trước và sau.
+function pilotCompare(salonId, days) {
+  const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(salonId);
+  const tz = salon.timezone || "America/Chicago";
+  const start = salon.pilot_started_at;
+  if (!start) return { started: false, days,
+    message: "Chưa chốt mốc bắt đầu pilot. Bấm bắt đầu pilot để hệ thống đo trước/sau." };
+  const span = days * 86400000;
+  const period = (from, to) => {
+    const tickets = db.prepare(`SELECT * FROM tickets WHERE salon_id=? AND voided_at IS NULL
+      AND created_at>=? AND created_at<?`).all(salonId, new Date(from).toISOString(), new Date(to).toISOString());
+    const revenue = tickets.reduce((a, k) => a + k.amount, 0);
+    const lowHourBills = tickets.filter(k => {
+      const o = zonedParts(tz, Date.parse(k.created_at));
+      const wd = weekdayOf(salonDateStr(tz, Date.parse(k.created_at)));
+      return wd >= 1 && wd <= 4 && o.hour >= 9 && o.hour < 16;
+    }).length;
+    const appts = db.prepare(`SELECT status,COUNT(*) c FROM appointments WHERE salon_id=?
+      AND starts_at>=? AND starts_at<? GROUP BY status`).all(salonId, from, to);
+    const cnt = (st) => (appts.find(a => a.status === st) || {}).c || 0;
+    const finished = cnt("done") + cnt("noshow") + cnt("cancelled");
+    const returning = new Set(tickets.filter(k => k.customer_id).map(k => k.customer_id)).size;
+    return { bills: tickets.length, revenue: Math.round(revenue),
+      avg_ticket: tickets.length ? Math.round(revenue / tickets.length * 100) / 100 : 0,
+      low_hour_bills: lowHourBills, returning_customers: returning,
+      noshow: cnt("noshow"), noshow_rate_pct: finished ? Math.round(cnt("noshow") / finished * 1000) / 10 : 0,
+      online_bookings: db.prepare(`SELECT COUNT(*) c FROM appointments WHERE salon_id=?
+        AND source='online' AND starts_at>=? AND starts_at<?`).get(salonId, from, to).c };
+  };
+  const before = period(start - span, start);
+  const after = period(start, Math.min(Date.now(), start + span));
+  const delta = {};
+  for (const k of Object.keys(before))
+    delta[k] = before[k] ? Math.round((after[k] - before[k]) / before[k] * 1000) / 10 : null;
+  return { started: true, days, pilot_started_at: start,
+    pilot_started_text: fmtWhen(start, tz), before, after, delta_pct: delta,
+    sample_note: (before.bills < 10 || after.bills < 10)
+      ? `Mẫu còn ít (trước ${before.bills} bill, sau ${after.bills} bill) — chờ đủ kỳ ${days} ngày và thêm bill mới kết luận được.`
+      : "Mẫu đã đủ để đọc xu hướng; vẫn nên so cùng thứ trong tuần khi kết luận." };
+}
+function setupStatus(salonId) {
+  const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(salonId);
+  const count = (sql) => db.prepare(sql).get(salonId).c;
+  const steps = [
+    { key: "salon", label: "Thông tin tiệm + múi giờ", done: !!salon.name && !!salon.timezone },
+    { key: "services", label: "Bảng dịch vụ và giá", done: count("SELECT COUNT(*) c FROM services WHERE salon_id=?") > 0 },
+    { key: "techs", label: "Thợ, ăn chia và ca làm", done: count("SELECT COUNT(*) c FROM techs WHERE salon_id=?") > 0 },
+    { key: "customers", label: "Nhập khách quen", done: count("SELECT COUNT(*) c FROM customers WHERE salon_id=?") > 0 },
+    { key: "online", label: "Bật đặt lịch online + link/QR", done: !!salon.online_enabled },
+    { key: "review", label: "Link review Google", done: !!(salon.google_review_url || "").trim() },
+    { key: "sms", label: "Cấu hình gửi SMS (Twilio)", done: !!twilioConfig(salonId) },
+  ];
+  return { steps, done_count: steps.filter(s => s.done).length, total: steps.length,
+    setup_done: !!salon.setup_done, slug: salon.slug || "" };
+}
+
 function salonState(salonId, role) {
   const todayStr = ensureTurnDay(salonId);
   const q = (sql) => db.prepare(sql).all(salonId);
@@ -333,11 +673,13 @@ function salonState(salonId, role) {
     const commission = sales * t.split_pct / 100;
     return { tech_id: t.id, name: t.name, split_pct: t.split_pct, bills: mine.length, sales, tip, commission, pay: commission + tip };
   });
-  const salonFull = db.prepare("SELECT slug,online_enabled,booking_min_hours,booking_max_days,timezone FROM salons WHERE id=?").get(salonId);
+  const salonFull = db.prepare("SELECT name,slug,online_enabled,booking_min_hours,booking_max_days,timezone,google_review_url,pilot_started_at,setup_done FROM salons WHERE id=?").get(salonId);
   const schedules = q("SELECT tech_id,weekday,start_min,end_min FROM tech_schedules WHERE salon_id=? ORDER BY weekday");
   const daysOff = q("SELECT tech_id,date_str FROM tech_days_off WHERE salon_id=? ORDER BY date_str");
   const state = { services, techs, customers, appointments, queue, tickets, messages, schedules, days_off: daysOff,
-    salon: { slug: salonFull?.slug || "", online_enabled: salonFull?.online_enabled ?? 1,
+    salon: { name: salonFull?.name || "", slug: salonFull?.slug || "", online_enabled: salonFull?.online_enabled ?? 1,
+      google_review_url: salonFull?.google_review_url || "", pilot_started_at: salonFull?.pilot_started_at || null,
+      setup_done: salonFull?.setup_done ?? 0,
       booking_min_hours: salonFull?.booking_min_hours ?? 1, booking_max_days: salonFull?.booking_max_days ?? 30,
       timezone: salonFull?.timezone || "America/Chicago" },
     dashboard: {
@@ -392,6 +734,10 @@ function salonState(salonId, role) {
   if (noshow7) alerts.push({ level:"red", tab:"appointments", text: noshow7 + " no-show trong 7 ngày qua" });
   const onlineToday = appointments.filter(a=>a.source==="online" && a.starts_at && dayKey(a.starts_at)===todayStr && ["booked","confirmed"].includes(a.status)).length;
   if (onlineToday) alerts.push({ level:"green", tab:"appointments", text: onlineToday + " lịch đặt online hôm nay" });
+  if (!(salonFull?.google_review_url || "").trim()) alerts.push({ level:"gold", tab:"setup",
+    text: "Chưa có link review Google — tin xin review chưa kèm link để khách bấm" });
+  if (!salonFull?.setup_done) alerts.push({ level:"green", tab:"setup",
+    text: "Hoàn tất cài đặt 15 phút để tiệm sẵn sàng nhận khách online" });
   if (freeTechs.length && !queue.length) alerts.push({ level:"green", tab:"queue",
     text: freeTechs.length + " thợ đang rảnh, chưa có khách chờ — ghế trống giờ thấp điểm" });
   state.owner_home = {
@@ -440,7 +786,7 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "0.9.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "1.0.0" });
     // --- v0.9: trang đặt lịch online công khai (tiếng Anh cho khách cuối) ---
     if (/^\/(api\/)?book\/[^/]+$/.test(p)) {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
@@ -536,6 +882,30 @@ const handler = async (req, res) => {
       return json(res, 404, { error: "Not found." });
     }
 
+    // Webhook Twilio: khách nhắn STOP/START. Trả TwiML rỗng.
+    const wh = p.match(/^\/api\/webhooks\/twilio\/([^/]+)$/);
+    if (wh && req.method === "POST") {
+      const salon = db.prepare("SELECT * FROM salons WHERE slug=?").get(decodeURIComponent(wh[1]));
+      const raw = await new Promise((resolve) => { let d = "";
+        req.on("data", c => { d += c; if (d.length > 65536) req.destroy(); });
+        req.on("end", () => resolve(d)); });
+      if (salon) {
+        const form = new URLSearchParams(raw);
+        const word = String(form.get("Body") || "").trim().toUpperCase();
+        const from = normPhone(form.get("From") || "");
+        if (from && ["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"].includes(word)) {
+          for (const c of db.prepare("SELECT id,phone FROM customers WHERE salon_id=?").all(salon.id))
+            if (normPhone(c.phone) === from)
+              db.prepare("UPDATE customers SET sms_opt_in=0 WHERE id=?").run(c.id);
+        } else if (from && ["START", "UNSTOP", "YES"].includes(word)) {
+          for (const c of db.prepare("SELECT id,phone FROM customers WHERE salon_id=?").all(salon.id))
+            if (normPhone(c.phone) === from)
+              db.prepare("UPDATE customers SET sms_opt_in=1 WHERE id=?").run(c.id);
+        }
+      }
+      res.writeHead(200, { "Content-Type": "text/xml; charset=utf-8" });
+      return res.end('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
+    }
     if (p === "/api/register" && req.method === "POST") {
       const b = await readBody(req);
       if (!b.salonName || !b.email || !b.password || b.password.length < 8)
@@ -620,10 +990,19 @@ const handler = async (req, res) => {
       const minH = b.booking_min_hours !== undefined ? Math.min(72, Math.max(0, Math.round(+b.booking_min_hours))) : cur.booking_min_hours;
       const maxD = b.booking_max_days !== undefined ? Math.min(90, Math.max(1, Math.round(+b.booking_max_days))) : cur.booking_max_days;
       if (!Number.isFinite(minH) || !Number.isFinite(maxD)) return json(res, 400, { error: "Khoảng đặt trước không hợp lệ." });
-      db.prepare("UPDATE salons SET timezone=?,online_enabled=?,booking_min_hours=?,booking_max_days=? WHERE id=?")
-        .run(timezone, online, minH, maxD, S);
-      audit(user, "Đổi cài đặt tiệm", `online=${online} · đặt trước ${minH}h–${maxD} ngày · ${timezone}`);
-      return json(res, 200, { ok: true, timezone, online_enabled: online, booking_min_hours: minH, booking_max_days: maxD, slug: cur.slug });
+      const name = b.name !== undefined ? String(b.name).trim() : cur.name;
+      if (!name) return json(res, 400, { error: "Tên tiệm không được trống." });
+      let reviewUrl = cur.google_review_url || "";
+      if (b.google_review_url !== undefined) {
+        reviewUrl = String(b.google_review_url || "").trim();
+        if (reviewUrl && !/^https:\/\/[^\s]+$/.test(reviewUrl))
+          return json(res, 400, { error: "Link review Google phải bắt đầu bằng https:// và không chứa khoảng trắng." });
+      }
+      const setupDone = b.setup_done !== undefined ? (b.setup_done ? 1 : 0) : (cur.setup_done || 0);
+      db.prepare("UPDATE salons SET name=?,timezone=?,online_enabled=?,booking_min_hours=?,booking_max_days=?,google_review_url=?,setup_done=? WHERE id=?")
+        .run(name, timezone, online, minH, maxD, reviewUrl, setupDone, S);
+      audit(user, "Đổi cài đặt tiệm", `online=${online} · đặt trước ${minH}h–${maxD} ngày · ${timezone}${reviewUrl ? " · đã có link review" : ""}`);
+      return json(res, 200, { ok: true, name, timezone, online_enabled: online, booking_min_hours: minH, booking_max_days: maxD, slug: cur.slug, google_review_url: reviewUrl, setup_done: setupDone });
     }
     m = p.match(/^\/api\/techs\/([^/]+)\/schedule$/);
     if (m && req.method === "PUT") {
@@ -872,8 +1251,9 @@ const handler = async (req, res) => {
       let reviewQueued = false;
       if (customer && customer.sms_opt_in && customer.phone) {
         const first = customer.name.split(" ")[0];
+        const reviewUrl = (db.prepare("SELECT google_review_url FROM salons WHERE id=?").get(S)?.google_review_url || "").trim();
         reviewQueued = queueMessage(S, customer.id, customer.name, "review_rebook",
-          `Hi ${first}, thanks for visiting ${user.salon_name.replace(" (demo)", "")}! We'd love your honest review, and we can hold your next appointment at the same time in a few weeks. Reply STOP to opt out.`,
+          `Hi ${first}, thanks for visiting ${user.salon_name.replace(" (demo)", "")}! We'd love your honest review${reviewUrl ? ": " + reviewUrl : ""}. We can also hold your next appointment at the same time in a few weeks. Reply STOP to opt out.`,
           `review:${tid}`);
       }
       audit(user, "Checkout", `${b.customer_name} · thợ ${tech.name} · $${amount} + tip $${tip}`);
@@ -998,6 +1378,181 @@ const handler = async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
+    // --- v1.0: dễ chốt với chủ tiệm ---
+    if (p === "/api/leak" && req.method === "GET") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm xem được màn hình Tiền bị rò." });
+      return json(res, 200, leakAudit(S));
+    }
+    if (p === "/api/setup" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được cài đặt tiệm." });
+      return json(res, 200, setupStatus(S));
+    }
+    if (p === "/api/pilot" && req.method === "GET") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm xem được đo pilot." });
+      return json(res, 200, pilotCompare(S, url.searchParams.get("days") === "30" ? 30 : 14));
+    }
+    if (p === "/api/pilot/start" && req.method === "POST") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm chốt được mốc pilot." });
+      const startedAt = typeof b.started_at === "number" ? b.started_at : Date.now();
+      if (!Number.isFinite(startedAt) || startedAt > Date.now() + 86400000)
+        return json(res, 400, { error: "Mốc bắt đầu pilot không hợp lệ." });
+      db.prepare("UPDATE salons SET pilot_started_at=? WHERE id=?").run(startedAt, S);
+      audit(user, "Chốt mốc bắt đầu pilot", fmtWhen(startedAt, db.prepare("SELECT timezone FROM salons WHERE id=?").get(S).timezone));
+      return json(res, 200, pilotCompare(S, b.days === 30 ? 30 : 14));
+    }
+    if (p === "/api/qr" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không in được mã QR đặt lịch." });
+      const salon = db.prepare("SELECT name,slug FROM salons WHERE id=?").get(S);
+      const proto = req.headers["x-forwarded-proto"] || (process.env.VERCEL ? "https" : "http");
+      const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost";
+      const bookingUrl = `${proto}://${host}/book/${salon.slug}`;
+      return json(res, 200, { salon_name: salon.name.replace(" (demo)", ""), slug: salon.slug,
+        booking_url: bookingUrl, svg: qrSvg(bookingUrl, 360) });
+    }
+    if (p === "/api/settings/sms" && req.method === "GET") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm xem được cấu hình SMS." });
+      const s = db.prepare("SELECT twilio_account_sid,twilio_from_number,twilio_token_enc FROM salons WHERE id=?").get(S);
+      const configured = !!(s.twilio_account_sid && s.twilio_from_number && s.twilio_token_enc);
+      return json(res, 200, { configured,
+        account_sid_masked: s.twilio_account_sid ? "…" + s.twilio_account_sid.slice(-4) : "",
+        from_number: s.twilio_from_number || "",
+        note: configured ? "Đã cấu hình Twilio. Token được mã hóa phía máy chủ, không hiển thị lại."
+          : "Chưa cấu hình Twilio — tin vẫn nằm hàng đợi, chưa gửi thật. Cần tài khoản Twilio + đăng ký A2P 10DLC bằng EIN của tiệm." });
+    }
+    if (p === "/api/settings/sms" && req.method === "PUT") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm cấu hình được SMS." });
+      const sid = String(b.account_sid || "").trim();
+      const from = String(b.from_number || "").trim();
+      const token = String(b.auth_token || "").trim();
+      if (b.clear) {
+        db.prepare("UPDATE salons SET twilio_account_sid='',twilio_from_number='',twilio_token_enc='' WHERE id=?").run(S);
+        audit(user, "Xóa cấu hình Twilio", "");
+        return json(res, 200, { ok: true, configured: false });
+      }
+      if (!/^AC[0-9a-fA-F]{20,}$/.test(sid)) return json(res, 400, { error: "Account SID của Twilio phải bắt đầu bằng AC." });
+      if (normPhone(from).length < 10) return json(res, 400, { error: "Số gửi (From) chưa hợp lệ. Dùng số Twilio của tiệm, ví dụ +17135550100." });
+      const cur = db.prepare("SELECT twilio_token_enc FROM salons WHERE id=?").get(S);
+      if (!token && !cur.twilio_token_enc) return json(res, 400, { error: "Cần Auth Token của Twilio lần đầu cấu hình." });
+      db.prepare("UPDATE salons SET twilio_account_sid=?,twilio_from_number=?,twilio_token_enc=? WHERE id=?")
+        .run(sid, from.startsWith("+") ? from : "+1" + normPhone(from).slice(-10),
+          token ? encryptSecret(token) : cur.twilio_token_enc, S);
+      audit(user, "Cấu hình Twilio", `số gửi ${from} · SID …${sid.slice(-4)}`);
+      return json(res, 200, { ok: true, configured: true });
+    }
+    if (p === "/api/settings/sms/test" && req.method === "POST") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm gửi thử SMS được." });
+      if (!twilioConfig(S)) return json(res, 400, { error: "Chưa cấu hình Twilio — chưa gửi thử được. Nhập Account SID, Auth Token và số gửi trước." });
+      try {
+        const r = await sendSms(S, b.to_phone, `Test from ${user.salon_name.replace(" (demo)", "")}: your salon texting is connected. Reply STOP to opt out.`);
+        audit(user, "Gửi SMS thử", `tới số …${normPhone(b.to_phone).slice(-4)}`);
+        return json(res, 200, { ok: true, provider_sid: r.sid, mock: !!r.mock,
+          message: r.mock ? "Chế độ test tự động (mock) — chưa gửi SMS thật." : "Đã gửi SMS thử qua Twilio." });
+      } catch (e) { return json(res, 502, { error: String(e.message || e) }); }
+    }
+    if (p === "/api/messages/send-queued" && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không gửi tin hàng loạt được." });
+      const r = await sendQueuedMessages(S, Math.min(200, Math.max(1, +b.limit || 50)));
+      if (r.configured) audit(user, "Gửi tin trong hàng đợi", `gửi ${r.sent} · lỗi ${r.failed} · bỏ qua ${r.skipped}`);
+      return json(res, r.configured ? 200 : 400, r);
+    }
+    if (p === "/api/import/customers-template.csv" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không nhập dữ liệu được." });
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=mau-nhap-khach.csv" });
+      return res.end(toCSV([["name", "phone", "sms_opt_in", "note"],
+        ["Sarah Miller", "(713) 555-0142", "yes", "Thich almond, mau nude"],
+        ["Jessica Tran", "(832) 555-0198", "no", ""]]));
+    }
+    if (p === "/api/import/services-template.csv" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không nhập dữ liệu được." });
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=mau-nhap-dich-vu.csv" });
+      return res.end(toCSV([["name", "price", "mins", "cycle_days"],
+        ["Gel manicure", 48, 60, 28], ["Deluxe pedicure", 58, 60, 42]]));
+    }
+    if ((p === "/api/import/customers" || p === "/api/import/services") && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không nhập dữ liệu được." });
+      const rows = parseCSV(b.csv || "");
+      if (rows.length < 2) return json(res, 400, { error: "File CSV cần dòng tiêu đề và ít nhất một dòng dữ liệu. Tải file mẫu để điền đúng cột." });
+      const header = rows[0].map(h => String(h).trim().toLowerCase());
+      const col = (names) => names.map(n => header.indexOf(n)).find(i => i >= 0);
+      const errors = []; let imported = 0, skipped = 0;
+      if (p.endsWith("customers")) {
+        const iName = col(["name", "ten", "tên", "customer"]), iPhone = col(["phone", "sdt", "so_dien_thoai", "điện thoại"]),
+          iOpt = col(["sms_opt_in", "opt_in", "nhan_tin"]), iNote = col(["note", "ghi_chu", "ghi chú"]);
+        if (iName === undefined) return json(res, 400, { error: "CSV khách cần cột name. Tải file mẫu để điền đúng." });
+        const existing = new Set(db.prepare("SELECT phone FROM customers WHERE salon_id=?").all(S)
+          .map(c => normPhone(c.phone)).filter(Boolean));
+        rows.slice(1).forEach((r, idx) => {
+          const line = idx + 2;
+          const name = String(r[iName] || "").trim();
+          const phone = iPhone !== undefined ? String(r[iPhone] || "").trim() : "";
+          if (!name) { errors.push({ line, error: "Thiếu tên khách" }); skipped++; return; }
+          if (phone && normPhone(phone).length < 7) { errors.push({ line, error: "Số điện thoại không hợp lệ: " + phone }); skipped++; return; }
+          if (phone && existing.has(normPhone(phone))) { errors.push({ line, error: "Trùng số điện thoại với khách đã có, bỏ qua" }); skipped++; return; }
+          const optRaw = iOpt !== undefined ? String(r[iOpt] || "").trim().toLowerCase() : "";
+          db.prepare(`INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note)
+            VALUES(?,?,?,?,?,0,0,0,?,?)`).run(id("cus_"), S, name, phone, "",
+            ["yes", "y", "1", "true", "co", "có"].includes(optRaw) ? 1 : 0,
+            iNote !== undefined ? String(r[iNote] || "") : "");
+          if (phone) existing.add(normPhone(phone));
+          imported++;
+        });
+        audit(user, "Nhập khách từ CSV", `thêm ${imported} · bỏ qua ${skipped}`);
+      } else {
+        const iName = col(["name", "ten", "tên", "service"]), iPrice = col(["price", "gia", "giá"]),
+          iMins = col(["mins", "minutes", "thoi_luong", "thời lượng"]), iCycle = col(["cycle_days", "chu_ky", "chu kỳ"]);
+        if (iName === undefined || iPrice === undefined)
+          return json(res, 400, { error: "CSV dịch vụ cần cột name và price. Tải file mẫu để điền đúng." });
+        const existing = new Set(db.prepare("SELECT name FROM services WHERE salon_id=?").all(S)
+          .map(x => x.name.toLowerCase()));
+        rows.slice(1).forEach((r, idx) => {
+          const line = idx + 2;
+          const name = String(r[iName] || "").trim();
+          const price = parseFloat(String(r[iPrice] || "").replace(/[$,]/g, ""));
+          const mins = iMins !== undefined ? parseInt(r[iMins], 10) : 60;
+          const cycle = iCycle !== undefined ? parseInt(r[iCycle], 10) : 21;
+          if (!name) { errors.push({ line, error: "Thiếu tên dịch vụ" }); skipped++; return; }
+          if (!(price >= 0)) { errors.push({ line, error: "Giá không hợp lệ: " + r[iPrice] }); skipped++; return; }
+          if (!(mins > 0)) { errors.push({ line, error: "Thời lượng phải lớn hơn 0 phút" }); skipped++; return; }
+          if (existing.has(name.toLowerCase())) { errors.push({ line, error: "Trùng tên dịch vụ đã có, bỏ qua" }); skipped++; return; }
+          db.prepare("INSERT INTO services(id,salon_id,name,price,mins,cycle_days) VALUES(?,?,?,?,?,?)")
+            .run(id("svc_"), S, name, price, mins, Math.max(0, cycle || 0));
+          existing.add(name.toLowerCase());
+          imported++;
+        });
+        audit(user, "Nhập dịch vụ từ CSV", `thêm ${imported} · bỏ qua ${skipped}`);
+      }
+      return json(res, 200, { ok: true, imported, skipped, errors });
+    }
+    if (p === "/api/export/payroll.csv" || p === "/api/export/revenue.csv") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xuất được báo cáo lương/doanh thu." });
+      const days = url.searchParams.get("days") === "30" ? 30 : 7;
+      const cutoffIso = new Date(Date.now() - days * 86400000).toISOString();
+      const tickets = db.prepare(`SELECT * FROM tickets WHERE salon_id=? AND created_at>=? AND voided_at IS NULL
+        ORDER BY created_at ASC`).all(S, cutoffIso);
+      let csv, filename;
+      if (p.endsWith("payroll.csv")) {
+        const techs = db.prepare("SELECT * FROM techs WHERE salon_id=? ORDER BY name").all(S);
+        const rows = [["tech", "split_pct", "bills", "sales_usd", "tip_usd", "commission_usd", "pay_usd", "period_days"]];
+        for (const t of techs) {
+          const mine = tickets.filter(k => k.tech_id === t.id);
+          const sales = mine.reduce((a, k) => a + k.amount, 0), tip = mine.reduce((a, k) => a + k.tip, 0);
+          const commission = sales * t.split_pct / 100;
+          rows.push([t.name, t.split_pct, mine.length, sales.toFixed(2), tip.toFixed(2),
+            commission.toFixed(2), (commission + tip).toFixed(2), days]);
+        }
+        csv = toCSV(rows); filename = `luong-tho-${days}-ngay.csv`;
+      } else {
+        const svcName = Object.fromEntries(db.prepare("SELECT id,name FROM services WHERE salon_id=?").all(S).map(x => [x.id, x.name]));
+        const techName = Object.fromEntries(db.prepare("SELECT id,name FROM techs WHERE salon_id=?").all(S).map(x => [x.id, x.name]));
+        csv = toCSV([["created_at", "customer", "tech", "service", "amount_usd", "tip_usd", "pay_method"]]
+          .concat(tickets.map(k => [k.created_at, k.customer_name, techName[k.tech_id] || "", svcName[k.service_id] || "",
+            k.amount.toFixed(2), k.tip.toFixed(2), k.pay_method])));
+        filename = `doanh-thu-${days}-ngay.csv`;
+      }
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename=${filename}` });
+      return res.end(csv);
+    }
     if (p === "/api/export/customers.csv") {
       if (user.role === "tech") return json(res, 403, { error: "Thợ không xuất được dữ liệu khách." });
       const rows = db.prepare("SELECT * FROM customers WHERE salon_id=?").all(S);

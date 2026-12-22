@@ -22,7 +22,7 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 .note{color:var(--muted);font-size:13px;line-height:1.6}.msg{background:#fff7fb;color:#2a1626;border-radius:14px;padding:12px 14px;line-height:1.5;font-size:14px;margin:8px 0}
 .err{color:var(--red);font-weight:700}.login{max-width:460px;margin:40px auto}
 
-.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.quick{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
 .quick button{padding:16px 10px;font-size:16px;border-radius:14px}
 .alert{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;margin:6px 0;padding:13px 14px;border-radius:12px;background:var(--card2);color:var(--ink);border:1px solid var(--line);font-size:15px;cursor:pointer}
 .alert.red{border-color:var(--red)}.alert.gold{border-color:var(--gold)}.alert.green{border-color:var(--green)}
@@ -44,10 +44,10 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 <nav id="tabs"></nav><main id="app">Đang tải…</main><div id="toast"></div><div id="quickbar"></div>
 <script>
 let token=localStorage.getItem("tn-token")||"",me=null,db=null,tab="dashboard";
-const TABS=[["dashboard","Tổng quan"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
+const TABS=[["dashboard","Tổng quan"],["leak","Tiền bị rò"],["setup","Cài đặt 15 phút"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
 const roleName=r=>({owner:"chủ tiệm",receptionist:"lễ tân",tech:"thợ"}[r]||r);
 function visibleTabs(){return TABS.filter(t=>{
- if(t[0]==="staff"||t[0]==="audit")return me&&me.role==="owner";
+ if(t[0]==="staff"||t[0]==="audit"||t[0]==="leak"||t[0]==="setup")return me&&me.role==="owner";
  if(t[0]==="report"||t[0]==="online")return me&&me.role!=="tech";
  return true})}
 const $=s=>document.querySelector(s);
@@ -94,7 +94,7 @@ function showLogin(msg=""){$("#tabs").innerHTML="";
 function pill(s){const m={free:["green","Rảnh"],busy:["pink","Đang làm khách"],off:["red","Nghỉ"],confirmed:["green","Đã xác nhận"],booked:["gold","Đã đặt"],done:["green","Xong"],noshow:["red","No-show"],cancelled:["red","Đã hủy"]};const x=m[s]||["",s];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
 function render(){$("#quickbar").innerHTML=me?'<button class="primary" onclick="go(\'queue\')">+ Walk-in</button><button onclick="go(\'appointments\')">Đặt lịch</button><button onclick="go(\'checkout\')">Checkout</button><button onclick="go(\'dashboard\')">Tổng quan</button>':"";
  $("#tabs").innerHTML=visibleTabs().map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
- '<button onclick="logout()">Đăng xuất</button>';({dashboard,queue,appointments,customers,checkout,winback,services,online,report,staff,audit,account}[tab]||dashboard)()}
+ '<button onclick="logout()">Đăng xuất</button>';({dashboard,leak,setup,queue,appointments,customers,checkout,winback,services,online,report,staff,audit,account}[tab]||dashboard)()}
 function go(t){tab=t;render()}
 async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}token="";localStorage.removeItem("tn-token");showLogin()}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3200)}
@@ -113,6 +113,7 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
  '<div class="quick"><button class="btn primary" onclick="go(\'queue\')">+ Walk-in'+(o.waiting?" ("+o.waiting+" chờ)":"")+'</button>'+
  '<button class="btn" onclick="go(\'appointments\')">Đặt lịch</button>'+
  '<button class="btn" onclick="go(\'checkout\')">Checkout</button>'+
+ '<button class="btn" onclick="go(\'leak\')">Tiền bị rò</button>'+
  '<button class="btn" onclick="go(\'winback\')">Kéo khách lặn'+(o.lapsed?" ("+o.lapsed+")":"")+'</button></div>'+
  '<div class="grid">'+
  '<div class="card kpi"><b>'+money(o.today.revenue)+'</b><span>Doanh thu hôm nay · '+o.today.bills+' bill · ticket TB '+money(o.today.avg_ticket)+'</span>'+
@@ -213,7 +214,7 @@ function customers(){
  '<label>Tên khách<input name="name" required></label><label>Số điện thoại<input name="phone"></label>'+
  '<label>Thợ quen<select name="pref_tech_id"><option value="">Chưa có</option>'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select></label>'+
  '<label>Đồng ý nhận tin?<select name="sms_opt_in"><option value="1">Đã đồng ý</option><option value="0">Chưa đồng ý</option></select></label>'+
- '<label>Ghi chú<input name="note"></label><label>&nbsp;<button class="btn primary" style="width:100%">Lưu khách</button></label></form></div>'+
+ '<label>Ghi chú<input name="note"></label><label>&nbsp;<button class="btn primary" style="width:100%">Lưu khách</button></label></form>'+importBox("customers")+'</div>'+
  '<div class="card"><h2>Khách hàng ('+db.customers.length+')</h2><label style="max-width:320px">Tìm theo tên hoặc số điện thoại<input id="custQ" placeholder="Sarah hoặc 555-0142" oninput="filterCust(this.value)"></label><div id="custList">'+custRows(db.customers)+'</div></div>';
  $("#cForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.sms_opt_in=f.sms_opt_in==="1";
   act(()=>api("/api/customers",{method:"POST",body:JSON.stringify(f)}))};
@@ -246,7 +247,9 @@ function winback(){const lapsed=db.customers.filter(c=>c.last_visit_days>=45);
  lapsed.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td>'+c.last_visit_days+' ngày</td><td>'+money(c.spent)+'</td><td>'+(c.sms_opt_in?'<span class="pill green">Được gửi</span>':'<span class="pill red">Chưa opt-in — chặn</span>')+'</td><td>'+(c.sms_opt_in?'<button class="btn small primary" onclick="queueWinback(\''+c.id+'\')">Xếp tin kéo lại</button>':"")+'</td></tr>').join("")+'</table></div>'+
  '<div class="card"><h2>Hàng đợi tin nhắn ('+db.messages.length+')</h2>'+
  (db.messages.length?db.messages.map(m=>'<div class="msg"><b>'+esc(m.to_name)+'</b> · '+esc(m.kind)+' · '+esc(m.status)+'<br>'+esc(m.body)+'</div>').join(""):'<p class="note">Chưa có tin nào.</p>')+
- '<p class="note">Tin đang xếp hàng trên máy chủ. Gửi SMS thật cần Twilio + A2P 10DLC bằng EIN của tiệm, luôn kèm STOP.</p></div>'}
+ '<p class="note">Tin đang xếp hàng trên máy chủ. Gửi SMS thật cần Twilio + A2P 10DLC bằng EIN của tiệm, luôn kèm STOP. Chưa cấu hình Twilio thì bấm gửi sẽ báo rõ chưa gửi thật.</p>'+
+ '<button class="btn primary" onclick="sendQueued()">Gửi tin trong hàng đợi qua Twilio</button> '+
+ '<button class="btn" onclick="go(\'setup\')">Cấu hình Twilio</button></div>'}
 // Interpret a datetime-local wall time in the SALON timezone, not the browser's,
 // so an owner booking from Vietnam still books the correct US salon time.
 function zonedToEpoch(localStr,tz){
@@ -275,7 +278,8 @@ function online(){const sal=db.salon||{};const link=location.origin+"/book/"+(sa
  '<p class="note">Gửi link này cho khách hoặc gắn lên Google/Facebook của tiệm. Khách chọn dịch vụ, thợ và giờ trống thật; lịch tự vào hệ thống, ghi nguồn Online.</p>'+
  '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="bookLink" readonly value="'+esc(link)+'" style="flex:1;min-width:240px;margin:0">'+
  '<button class="btn primary" onclick="copyBookLink()">Copy link</button>'+
- '<a class="btn" href="'+esc(link)+'" target="_blank" rel="noopener" style="text-decoration:none">Mở thử</a></div>'+
+ '<a class="btn" href="'+esc(link)+'" target="_blank" rel="noopener" style="text-decoration:none">Mở thử</a>'+
+ '<button class="btn primary" onclick="showQr()">Mã QR in dán quầy</button></div><div id="qrBox"></div>'+
  '<form id="onlineCfg" style="margin-top:14px">'+
  '<label>Đặt lịch online<select name="online_enabled"><option value="1" '+(sal.online_enabled?"selected":"")+'>Đang bật</option><option value="0" '+(!sal.online_enabled?"selected":"")+'>Đang tắt</option></select></label>'+
  '<label>Đặt trước tối thiểu (giờ)<input name="booking_min_hours" type="number" min="0" max="72" value="'+(sal.booking_min_hours??1)+'"></label>'+
@@ -323,7 +327,7 @@ function services(){
  '<label>Giá (USD)<input name="price" type="number" min="0" step="1" required></label>'+
  '<label>Thời lượng (phút)<input name="mins" type="number" min="5" step="5" value="60" required></label>'+
  '<label>Chu kỳ đặt lại (ngày, 0 = không nhắc)<input name="cycle_days" type="number" min="0" value="21"></label>'+
- '<label>&nbsp;<button class="btn primary" style="width:100%">Thêm dịch vụ</button></label></form>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Thêm dịch vụ</button></label></form>'+importBox("services")+
  '<p class="note">Giá và thời lượng này dùng ngay cho walk-in, lịch hẹn (tính giờ kết thúc, chặn trùng thợ) và checkout. Dịch vụ đã có bill/lịch hẹn sẽ không xóa được để giữ lịch sử — sửa tên/giá thay vì xóa.</p></div>'+
  '<div class="card"><h2>Bảng dịch vụ ('+db.services.length+')</h2><table><tr><th>Dịch vụ</th><th>Giá</th><th>Thời lượng</th><th>Chu kỳ đặt lại</th><th></th></tr>'+
  db.services.map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+money(x.price)+'</td><td>'+x.mins+' phút</td><td>'+(x.cycle_days?x.cycle_days+' ngày':'—')+'</td><td><button class="btn small" onclick="editSvc(\''+x.id+'\')">Sửa</button> <button class="btn small" onclick="delSvc(\''+x.id+'\')">Xóa</button></td></tr>').join("")+'</table></div>';
@@ -362,7 +366,9 @@ async function report(){$("#app").innerHTML='<div class="card"><h2>Báo cáo cho
  const a=r.appointments;
  $("#app").innerHTML='<div class="card"><h2>Báo cáo '+(r.days===7?"7 ngày qua":"30 ngày qua")+'</h2>'+
  '<div style="display:flex;gap:8px"><button class="btn '+(reportDays===7?"primary":"")+'" onclick="reportDays=7;report()">7 ngày</button>'+
- '<button class="btn '+(reportDays===30?"primary":"")+'" onclick="reportDays=30;report()">30 ngày</button></div></div>'+
+ '<button class="btn '+(reportDays===30?"primary":"")+'" onclick="reportDays=30;report()">30 ngày</button>'+
+ '<button class="btn" onclick="exportReport(\'payroll\')">Xuất CSV lương cho kế toán</button>'+
+ '<button class="btn" onclick="exportReport(\'revenue\')">Xuất CSV doanh thu</button></div></div>'+
  '<div class="grid"><div class="card kpi"><b>'+money(r.revenue)+'</b><span>Doanh thu dịch vụ</span></div>'+
  '<div class="card kpi"><b>'+money(r.tips)+'</b><span>Tiền tip</span></div>'+
  '<div class="card kpi"><b>'+r.bills+'</b><span>Số bill · ticket trung bình '+money(r.avg_ticket)+'</span></div>'+
@@ -412,6 +418,147 @@ function queueWinback(id){act(()=>api("/api/winback/"+id,{method:"POST",body:"{}
 async function exportCSV(){const r=await fetch("/api/export/customers.csv",{headers:{Authorization:"Bearer "+token}});
  if(!r.ok){alert("Không xuất được CSV.");return}
  const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download="customers.csv";a.click()}
+
+// --- v1.0: Tiền bị rò + pilot + wizard cài đặt + QR + review/Twilio + CSV ---
+let pilotDays=14;
+async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò</h2><p class="note">Đang tính từ dữ liệu thật của tiệm…</p></div>';
+ let r,p;try{r=await api("/api/leak");p=await api("/api/pilot?days="+pilotDays)}
+ catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ const pilotRow=(label,key,fmt)=>'<tr><td>'+label+'</td><td>'+fmt(p.before[key])+'</td><td><b>'+fmt(p.after[key])+'</b></td><td>'+
+  (p.delta_pct[key]===null?"—":(p.delta_pct[key]>=0?'<span class="pill green">+'+p.delta_pct[key]+'%</span>':'<span class="pill red">'+p.delta_pct[key]+'%</span>'))+'</td></tr>';
+ $("#app").innerHTML=
+ '<div class="card"><h2>Tiền bị rò — ước tính từ dữ liệu của chính tiệm</h2>'+
+ '<div class="grid"><div class="card kpi"><b>'+money(r.total_realistic_month_usd)+'/tháng</b><span>Ước tính lấy lại được, theo giả định từng dòng dưới</span></div>'+
+ '<div class="card kpi"><b>'+r.empty_chair_hours_week+' ghế-giờ</b><span>Ghế trống T2–T5 giờ thấp điểm, 7 ngày tới</span></div>'+
+ '<div class="card kpi"><b>'+r.lapsed_count+' khách</b><span>Lặn quá 45 ngày ('+r.lapsed_optin_count+' nhắn được)</span></div>'+
+ '<div class="card kpi"><b>'+money(r.avg_ticket)+'</b><span>Ticket trung bình ('+r.bills_sample+' bill mẫu)</span></div></div>'+
+ '<p class="note">'+esc(r.note)+'</p>'+
+ r.items.map(x=>'<div class="card"><h2>'+esc(x.title)+'</h2><p>'+esc(x.detail)+'</p>'+
+  '<p><b>Ước tính lấy lại: '+money(x.realistic_usd)+(x.key==="empty_chairs"?"/tuần":"")+'</b> · trần nếu lấp hết: '+money(x.gross_usd)+'</p>'+
+  '<p class="note">Giả định: '+esc(x.assumption)+'</p>'+
+  '<button class="btn primary" onclick="go(\''+x.action_tab+'\')">'+esc(x.action_label)+' →</button></div>').join("")+'</div>'+
+ '<div class="card"><h2>Đo pilot trước / sau</h2>'+
+ (p.started?'<p class="note">Mốc bắt đầu pilot: <b>'+esc(p.pilot_started_text)+'</b> (giờ tiệm). So '+p.days+' ngày trước và sau mốc.</p>'+
+  '<div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn '+(pilotDays===14?"primary":"")+'" onclick="pilotDays=14;leak()">14 ngày</button>'+
+  '<button class="btn '+(pilotDays===30?"primary":"")+'" onclick="pilotDays=30;leak()">30 ngày</button>'+
+  '<button class="btn" onclick="startPilot()">Chốt lại mốc hôm nay</button></div>'+
+  '<table><tr><th>Chỉ số</th><th>'+p.days+' ngày trước</th><th>'+p.days+' ngày sau</th><th>Thay đổi</th></tr>'+
+  pilotRow("Số bill","bills",v=>v)+pilotRow("Doanh thu","revenue",money)+pilotRow("Ticket trung bình","avg_ticket",money)+
+  pilotRow("Bill giờ thấp điểm T2–T5","low_hour_bills",v=>v)+pilotRow("Khách quen quay lại","returning_customers",v=>v)+
+  pilotRow("Lịch đặt online","online_bookings",v=>v)+pilotRow("No-show","noshow",v=>v)+
+  pilotRow("Tỷ lệ no-show","noshow_rate_pct",v=>v+"%")+'</table><p class="note">'+esc(p.sample_note)+'</p>'
+ :'<p class="note">'+esc(p.message)+' Chốt mốc hôm nay, hệ thống tự so 14/30 ngày trước và sau: bill, doanh thu, ghế giờ thấp điểm, khách quay lại, no-show. Đây là số để chứng minh hiệu quả khi gia hạn.</p>'+
+  '<button class="btn primary" onclick="startPilot()">Bắt đầu pilot từ hôm nay</button>')+'</div>'}
+function startPilot(){if(!confirm("Chốt hôm nay là mốc bắt đầu pilot? Hệ thống sẽ so số trước và sau mốc này."))return;
+ act(async()=>{await api("/api/pilot/start",{method:"POST",body:JSON.stringify({days:pilotDays})});tab="leak"},"Đã chốt mốc pilot.")}
+let setupStep=0;
+async function setup(){$("#app").innerHTML='<div class="card"><h2>Cài đặt tiệm trong 15 phút</h2><p class="note">Đang tải…</p></div>';
+ let st,sms;try{st=await api("/api/setup");sms=await api("/api/settings/sms").catch(()=>({configured:false,note:""}))}
+ catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ const sal=db.salon||{};const link=location.origin+"/book/"+(sal.slug||"");
+ const steps=[
+  {t:"1. Thông tin tiệm + múi giờ",done:st.steps[0].done,html:
+   '<form id="wzSalon" style="grid-template-columns:1fr 1fr"><label>Tên tiệm<input name="name" value="'+esc(sal.name||me.salonName)+'" required></label>'+
+   '<label>Múi giờ của tiệm<select name="timezone">'+["America/New_York","America/Chicago","America/Denver","America/Phoenix","America/Los_Angeles","Pacific/Honolulu"].map(z=>'<option '+(me.timezone===z?"selected":"")+'>'+z+'</option>').join("")+'</select></label>'+
+   '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu</button></label></form>'},
+  {t:"2. Dịch vụ và giá (sửa nhanh)",done:st.steps[1].done,html:
+   '<p class="note">Bảng mẫu đã có sẵn. Sửa giá ngay tại đây, dịch vụ nào tiệm không làm thì xóa ở tab Dịch vụ & giá.</p>'+
+   db.services.map(x=>'<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><span style="flex:1"><b>'+esc(x.name)+'</b> · '+x.mins+' phút</span>'+
+    '<input id="wzPrice-'+x.id+'" type="number" min="0" value="'+x.price+'" style="width:110px;margin:0">'+
+    '<button class="btn small" onclick="wzSavePrice(\''+x.id+'\')">Lưu giá</button></div>').join("")+
+   importBox("services")},
+  {t:"3. Thợ, ăn chia và ca làm",done:st.steps[2].done,html:
+   '<form id="wzTech"><label>Tên thợ<input name="name" required></label><label>Ăn chia % cho thợ<input name="split_pct" type="number" value="60" min="10" max="90"></label>'+
+   '<label>Ca làm<select name="shift"><option value="all">Mọi ngày 9:00–19:00</option><option value="weekday">Thứ 2–6, 9:00–19:00</option><option value="none">Chưa khai ca</option></select></label>'+
+   '<label>&nbsp;<button class="btn primary" style="width:100%">Thêm thợ</button></label></form>'+
+   '<p class="note">Thợ hiện có: '+(db.techs.map(t=>esc(t.name)+" "+t.split_pct+"%").join(", ")||"chưa có")+'. Chỉnh ca chi tiết từng ngày ở tab Đặt lịch online.</p>'},
+  {t:"4. Nhập khách quen từ CSV",done:st.steps[3].done,html:importBox("customers")+
+   '<p class="note">Khách hiện có: '+db.customers.length+'. Chỉ khách ghi yes ở cột sms_opt_in mới được nhắn tin.</p>'},
+  {t:"5. Đặt lịch online + mã QR in dán quầy",done:st.steps[4].done,html:
+   '<p class="note">Link đặt lịch của tiệm:</p><div style="display:flex;gap:8px;flex-wrap:wrap"><input readonly value="'+esc(link)+'" style="flex:1;min-width:240px;margin:0" id="wzLink">'+
+   '<button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById(\'wzLink\').value);toast(\'Đã copy link đặt lịch.\')">Copy link</button>'+
+   '<button class="btn primary" onclick="showQr()">Xem mã QR in dán quầy</button></div><div id="qrBox"></div>'},
+  {t:"6. Link review Google",done:st.steps[5].done,html:
+   '<form id="wzReview" style="grid-template-columns:1fr"><label>Link review Google của tiệm<input name="google_review_url" placeholder="https://g.page/r/.../review" value="'+esc(sal.google_review_url||"")+'"></label>'+
+   '<button class="btn primary">Lưu link review</button></form>'+
+   '<p class="note">Lấy link trong Google Business Profile của tiệm (mục Ask for reviews). Tin xin review sau checkout sẽ kèm link này để khách bấm một chạm. Chỉ xin review trung tính cho mọi khách, không lọc khách hài lòng.</p>'},
+  {t:"7. Gửi SMS thật qua Twilio",done:st.steps[6].done,html:smsBox(sms)},
+ ];
+ const cur=steps[setupStep];
+ $("#app").innerHTML='<div class="card"><h2>Cài đặt tiệm trong 15 phút</h2>'+
+ '<p class="note">Đã xong '+st.done_count+'/'+st.total+' bước. Làm từng bước, bỏ qua được, quay lại sửa sau. Xong là tiệm dùng ngay: chia turn, đặt lịch online, kéo khách lặn.</p>'+
+ '<div style="display:flex;gap:6px;flex-wrap:wrap">'+steps.map((x,i)=>'<button class="btn small '+(i===setupStep?"primary":"")+'" onclick="setupStep='+i+';setup()">'+(x.done?"✓ ":"")+esc(x.t)+'</button>').join("")+'</div></div>'+
+ '<div class="card"><h2>'+esc(cur.t)+(cur.done?' <span class="pill green">Đã xong</span>':"")+'</h2>'+cur.html+
+ '<div style="display:flex;gap:8px;margin-top:14px">'+(setupStep>0?'<button class="btn" onclick="setupStep--;setup()">← Bước trước</button>':"")+
+ (setupStep<steps.length-1?'<button class="btn primary" onclick="setupStep++;setup()">Bước tiếp theo →</button>'
+  :'<button class="btn primary" onclick="finishSetup()">Hoàn tất cài đặt, vào dùng ngay</button>')+
+ '<button class="btn" onclick="setupStep=Math.min(setupStep+1,'+(steps.length-1)+');setup()">Bỏ qua bước này</button></div></div>';
+ const wz=$("#wzSalon");if(wz)wz.onsubmit=e=>{e.preventDefault();act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã lưu thông tin tiệm.").then(()=>{tab="setup"})};
+ const wt=$("#wzTech");if(wt)wt.onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  act(async()=>{const r=await api("/api/techs",{method:"POST",body:JSON.stringify({name:f.name,split_pct:+f.split_pct,skills:db.services.map(x=>x.id)})});
+   if(f.shift!=="none"){const days=(f.shift==="weekday"?[1,2,3,4,5]:[0,1,2,3,4,5,6]).map(wd=>({weekday:wd,start_min:540,end_min:1140}));
+    await api("/api/techs/"+r.id+"/schedule",{method:"PUT",body:JSON.stringify({days,days_off:[]})})}
+   tab="setup"},"Đã thêm thợ.")};
+ const wr=$("#wzReview");if(wr)wr.onsubmit=e=>{e.preventDefault();act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã lưu link review Google.").then(()=>{tab="setup"})};
+ const sf=$("#smsForm");if(sf)sf.onsubmit=e=>{e.preventDefault();act(()=>api("/api/settings/sms",{method:"PUT",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã lưu cấu hình Twilio. Token được mã hóa, không hiển thị lại.").then(()=>{tab="setup"})};
+}
+function finishSetup(){act(async()=>{await api("/api/salon",{method:"PATCH",body:JSON.stringify({setup_done:true})});tab="leak"},"Cài đặt xong. Đây là màn hình Tiền bị rò để xem tiệm đang mất tiền ở đâu.")}
+function wzSavePrice(id){const v=+document.getElementById("wzPrice-"+id).value;
+ act(()=>api("/api/services/"+id,{method:"PATCH",body:JSON.stringify({price:v})}),"Đã lưu giá.").then(()=>{tab="setup"})}
+function importBox(kind){const label=kind==="customers"?"khách":"dịch vụ";
+ return '<div style="margin-top:12px"><p class="note">Nhập '+label+' từ CSV: tải file mẫu, điền trong Excel/Google Sheets, rồi chọn file để nhập. Dòng lỗi sẽ báo rõ số dòng, dòng đúng vẫn vào.</p>'+
+ '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="downloadTemplate(\''+kind+'\')">Tải file CSV mẫu</button>'+
+ '<label class="btn" style="display:inline-block">Chọn file CSV để nhập<input type="file" accept=".csv,text/csv" style="display:none" onchange="importCsv(\''+kind+'\',this)"></label></div>'+
+ '<div id="importResult-'+kind+'"></div></div>'}
+async function downloadTemplate(kind){const r=await fetch("/api/import/"+kind+"-template.csv",{headers:{Authorization:"Bearer "+token}});
+ if(!r.ok){alert("Không tải được file mẫu.");return}
+ const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());
+ a.download=kind==="customers"?"mau-nhap-khach.csv":"mau-nhap-dich-vu.csv";a.click()}
+async function importCsv(kind,input){const file=input.files[0];if(!file)return;
+ const csv=await file.text();
+ try{const r=await api("/api/import/"+kind,{method:"POST",body:JSON.stringify({csv})});
+  const box=document.getElementById("importResult-"+kind);
+  if(box)box.innerHTML='<p><b>Đã nhập '+r.imported+' dòng, bỏ qua '+r.skipped+' dòng.</b></p>'+
+   (r.errors.length?'<p class="err">'+r.errors.map(e=>"Dòng "+e.line+": "+esc(e.error)).join("<br>")+'</p>':"");
+  toast("Nhập xong: "+r.imported+" dòng vào, "+r.skipped+" dòng bỏ qua.");
+  const keepTab=tab;await load();tab=keepTab;render();
+  const box2=document.getElementById("importResult-"+kind);
+  if(box2)box2.innerHTML='<p><b>Đã nhập '+r.imported+' dòng, bỏ qua '+r.skipped+' dòng.</b></p>'+
+   (r.errors.length?'<p class="err">'+r.errors.map(e=>"Dòng "+e.line+": "+esc(e.error)).join("<br>")+'</p>':"");
+ }catch(e){alert(e.message)}}
+function smsBox(sms){return '<p class="note">'+esc(sms.note||"")+(sms.configured?' Số gửi: <b>'+esc(sms.from_number)+'</b>, Account SID …'+esc((sms.account_sid_masked||"").replace("…",""))+'.':"")+'</p>'+
+ '<form id="smsForm"><label>Twilio Account SID<input name="account_sid" placeholder="AC..." autocomplete="off"></label>'+
+ '<label>Auth Token (chỉ nhập một lần, không hiện lại)<input name="auth_token" type="password" autocomplete="off"></label>'+
+ '<label>Số gửi của tiệm (From)<input name="from_number" placeholder="+17135550100" value="'+esc(sms.from_number||"")+'"></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu cấu hình Twilio</button></label></form>'+
+ '<p class="note">Cần tài khoản Twilio của tiệm và đăng ký A2P 10DLC bằng EIN của tiệm trước khi gửi tin marketing. Khách nhắn STOP sẽ tự bị tắt nhận tin qua webhook: <b>'+esc(location.origin+"/api/webhooks/twilio/"+(db.salon?.slug||""))+'</b></p>'+
+ '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label style="flex:1;min-width:200px">Số điện thoại của chủ để gửi thử<input id="smsTestTo" placeholder="(713) 555-0100"></label>'+
+ '<button class="btn" onclick="smsTest()">Gửi SMS thử</button>'+
+ '<button class="btn primary" onclick="sendQueued()">Gửi tin trong hàng đợi</button></div><div id="smsResult"></div>'}
+async function smsTest(){const to=document.getElementById("smsTestTo").value;
+ try{const r=await api("/api/settings/sms/test",{method:"POST",body:JSON.stringify({to_phone:to})});toast(r.message)}
+ catch(e){alert(e.message)}}
+async function sendQueued(){try{const r=await api("/api/messages/send-queued",{method:"POST",body:"{}"});
+  alert("Đã gửi "+r.sent+" tin, lỗi "+r.failed+", bỏ qua "+r.skipped+".");await load()}
+ catch(e){alert(e.message)}}
+async function showQr(){const box=document.getElementById("qrBox");if(!box)return;
+ box.innerHTML='<p class="note">Đang tạo mã QR…</p>';
+ try{const r=await api("/api/qr");
+  box.innerHTML='<div id="qrPrint" style="background:#fff;color:#111;border-radius:16px;padding:22px;text-align:center;max-width:420px;margin:14px auto">'+
+  '<h2 style="color:#111;margin:0 0 4px">'+esc(r.salon_name)+'</h2>'+
+  '<p style="font-size:19px;font-weight:700;margin:4px 0">Scan to book your appointment</p>'+
+  '<p style="margin:4px 0 12px">Pick your service, tech and time online — no waiting on the phone.</p>'+
+  r.svg+'<p style="font-size:14px;word-break:break-all">'+esc(r.booking_url)+'</p></div>'+
+  '<div style="text-align:center"><button class="btn primary" onclick="printQr()">In tờ rơi này</button></div>';
+ }catch(e){box.innerHTML='<p class="err">'+esc(e.message)+'</p>'}}
+function printQr(){const el=document.getElementById("qrPrint");if(!el)return;
+ const w=window.open("","_blank");w.document.write('<html><head><title>Book online</title></head><body style="font-family:system-ui;text-align:center;padding:30px">'+el.innerHTML+'</body></html>');
+ w.document.close();w.focus();setTimeout(()=>w.print(),300)}
+async function exportReport(kind){const r=await fetch("/api/export/"+kind+".csv?days="+reportDays,{headers:{Authorization:"Bearer "+token}});
+ if(!r.ok){alert("Không xuất được file.");return}
+ const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());
+ a.download=(kind==="payroll"?"luong-tho-":"doanh-thu-")+reportDays+"-ngay.csv";a.click()}
+
 if(token)load().catch(()=>showLogin("Phiên đăng nhập hết hạn, đăng nhập lại giúp em."));else showLogin();
 async function voidTicket(id){const reason=prompt("Lý do hủy bill (ghi vào nhật ký):","Nhập sai");if(reason===null)return;act(()=>api("/api/tickets/"+id+"/void",{method:"POST",body:JSON.stringify({reason})}))}
 </script></body></html>
