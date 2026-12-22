@@ -1,202 +1,269 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Book an appointment</title>
-<link rel="stylesheet" href="/fonts.css">
+<title>Preview & book</title><link rel="stylesheet" href="/fonts.css">
 <style>
-:root{--bg:#FAF5EF;--surface:#fff;--ink:#33222A;--ink2:#6E5A63;--muted:#9A8590;--plum:#6E2447;--plum2:#8A2F5B;--rose:#C2547C;--blush:#F9E8EE;--gold:#B07F3C;--green:#2E7D5B;--greenbg:#E2F2E9;--red:#B23A48;--line:#EFE0D6;--line2:#E5D2C4;--font:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
-*{box-sizing:border-box}
-body{margin:0;background:radial-gradient(760px 420px at 90% -10%,#F3D9E3,transparent 60%),radial-gradient(620px 420px at -10% 110%,#FBF0DC,transparent 55%),var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:16px;line-height:1.55}
-main{max-width:640px;margin:auto;padding:44px 18px 70px}
-.eyebrow{font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--rose);margin:0 0 8px}
-h1{font-family:var(--font);font-size:38px;line-height:1.15;font-weight:600;color:var(--plum);margin:0 0 8px}
-.sub{color:var(--ink2);line-height:1.65;margin:0 0 24px;font-size:16px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:24px;margin-bottom:16px;box-shadow:0 1px 2px rgba(80,40,60,.05),0 14px 34px -22px rgba(80,40,60,.35)}
-h2{font-family:var(--font);font-size:20px;font-weight:600;margin:0 0 14px}
-.note{color:var(--ink2);font-size:14px;line-height:1.65}
-.opts{display:grid;grid-template-columns:1fr 1fr;gap:11px}
-.opt{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:15px;padding:15px;text-align:left;cursor:pointer;font-size:15px;font-family:inherit;transition:all .15s}
-.opt:hover{border-color:var(--rose)}
-.opt b{display:block;font-size:16px}
-.opt span{color:var(--ink2);font-size:13px}
-.opt.on{border-color:var(--plum2);background:var(--blush);box-shadow:0 0 0 3px var(--blush)}
-.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.slot{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:14px 6px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;transition:all .15s}
-.slot:hover{border-color:var(--rose)}
-.slot.on{background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border-color:transparent}
-label{font-size:14px;font-weight:600;color:var(--ink2);display:block;margin-bottom:14px}
-input[type=text],input[type=tel],input[type=date],input[type=time],select{width:100%;margin-top:7px;background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:13px 14px;font-size:16px;font-family:inherit}
+:root{--bg:#FAF5EF;--surface:#fff;--ink:#33222A;--ink2:#6E5A63;--muted:#9A8590;--plum:#6E2447;--plum2:#8A2F5B;--rose:#C2547C;--blush:#F9E8EE;--gold:#B07F3C;--green:#2E7D5B;--greenbg:#E2F2E9;--red:#B23A48;--line:#EFE0D6;--line2:#E5D2C4;--font:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(820px 430px at 92% -10%,#F3D9E3,transparent 60%),radial-gradient(650px 430px at -10% 110%,#FBF0DC,transparent 55%),var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.6;font-variant-numeric:tabular-nums}
+main{max-width:1120px;margin:auto;padding:34px 22px 72px}.eyebrow{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--rose);margin:0 0 8px}
+h1{font-size:34px;line-height:1.25;font-weight:700;letter-spacing:-.02em;color:var(--plum);margin:0 0 8px}.sub{color:var(--ink2);margin:0 0 24px;max-width:760px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:24px;margin-bottom:16px;box-shadow:0 1px 2px rgba(80,40,60,.05),0 14px 34px -24px rgba(80,40,60,.35)}
+h2{font-size:19px;font-weight:700;letter-spacing:-.01em;margin:0 0 6px}h3{font-size:16px;margin:0}.note{color:var(--ink2);font-size:13px;line-height:1.65}.err{color:var(--red);font-weight:600}
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:16px 0}.toolbar input{flex:1;min-width:220px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chip{border:1.5px solid var(--line2);background:#FDF9F4;color:var(--ink2);border-radius:999px;padding:8px 14px;font-weight:600;cursor:pointer;font-family:inherit}.chip.on{background:var(--plum);border-color:var(--plum);color:#fff}
+.catalog{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.item{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
+.item img{width:100%;aspect-ratio:10/7;object-fit:cover;display:block;background:var(--blush)}.item-body{padding:16px;display:flex;flex-direction:column;gap:8px;flex:1}
+.badges{display:flex;gap:6px;flex-wrap:wrap}.badge{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:3px 8px;background:var(--blush);color:var(--plum)}
+.badge.new{background:#E2F2E9;color:var(--green)}.badge.season{background:#FFF3D6;color:#8A5A00}.price{font-size:18px;font-weight:700;color:var(--plum)}
+.item .spacer{flex:1}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1}
+label{font-size:13px;font-weight:600;color:var(--ink2);display:block;margin-bottom:14px}
+input[type=text],input[type=tel],input[type=date],input[type=time],input[type=search],select{width:100%;margin-top:7px;background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:12px 14px;font-size:16px;font-family:inherit}
 input:focus,select:focus{outline:0;border-color:var(--rose);box-shadow:0 0 0 4px var(--blush);background:#fff}
-.check{display:flex;gap:11px;align-items:flex-start;color:var(--ink);font-size:15px;line-height:1.55;font-weight:400}
-.check input{width:21px;height:21px;margin-top:2px;flex:none;accent-color:var(--plum2)}
-.btn{width:100%;background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border:0;border-radius:15px;padding:17px;font-size:17px;font-weight:700;cursor:pointer;font-family:inherit;box-shadow:0 14px 26px -14px rgba(110,36,71,.75)}
-.btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
-.err{color:var(--red);font-weight:600;line-height:1.55}
-.ok{border-color:#BFE3D2;background:var(--greenbg)}
-.ok h2{color:var(--green);font-size:23px}
-@media(max-width:520px){main{padding:30px 14px 60px}h1{font-size:31px}.opts{grid-template-columns:1fr}.card{padding:19px}}
-
-/* ---------- v2.1: typography + bố cục khoa học ---------- */
-:root{--font:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
-body{font-family:var(--font);font-size:15px;line-height:1.6;font-variant-numeric:tabular-nums}
-button,input,select,textarea{font-family:var(--font)}
-.brand b,#pageTitle,.card h2,h2,.kpi b,.hero .big,.hero-side b,.auth-hero h1,.auth-hero .mark,.brand .mark{font-family:var(--font)}
-#pageTitle{font-size:24px;font-weight:700;letter-spacing:-.01em}
-.card h2,h2{font-size:18px;font-weight:700;letter-spacing:-.01em}
-.card{padding:24px;margin-bottom:16px}
-main{padding:24px 32px 64px}
-.note{font-size:13px;line-height:1.6}
-.kpi b{font-size:26px;font-weight:700}
-.kpi span{font-size:13px}
-.hero{padding:24px;margin-bottom:16px;gap:24px}
-.hero .big{font-size:52px;font-weight:700;letter-spacing:-.02em}
-.hero .lbl{font-size:13px;letter-spacing:.08em}
-.hero-side b{font-size:16px;font-weight:700}
-.quick{margin-bottom:16px}
-.quick button{min-height:48px}
-.btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600}
-.btn.small{min-height:36px;font-size:13px}
-.pill{font-size:13px;font-weight:600}
-table{font-size:15px}
-th{font-size:13px;font-weight:700;letter-spacing:.04em;padding:8px 12px}
-td{padding:12px}
-td.r,th.r{text-align:right}
-label{font-size:13px;font-weight:600}
-input,select,textarea{font-size:16px}
-.grid{gap:16px;margin-bottom:16px}
-.grid .card{height:100%}
-.two{gap:16px}
-.alert{font-size:15px;padding:16px;margin:8px 0}
-.msg,.bubble{font-size:15px}
-.auth-hero h1{font-size:36px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
-.auth-hero p{font-size:16px}
-.brand b{font-size:19px;font-weight:700}
-#tabs button,.drawer-nav button{font-size:15px;font-weight:600;min-height:44px}
-.navgroup{font-size:13px;letter-spacing:.08em}
-/* Hàng chỉ số phụ gọn trên Tổng quan (thay 8 thẻ KPI rối mắt) */
-.statstrip{display:flex;flex-wrap:wrap;gap:0;padding:8px 24px;margin-bottom:16px}
-.statstrip .stat{display:flex;align-items:baseline;gap:8px;padding:10px 20px 10px 0;margin-right:20px;border:0;background:none;cursor:pointer;text-align:left;font-size:13px;color:var(--ink2)}
-.statstrip .stat b{font-size:18px;font-weight:700;color:var(--plum);white-space:nowrap}
-.statstrip .stat:hover span{text-decoration:underline}
-@media(max-width:860px){
- main{padding:16px 16px 112px}
- #pageTitle{font-size:20px}
- .card{padding:16px}
- .hero{padding:20px}
- .hero .big{font-size:42px}
- .statstrip{padding:8px 16px}
- .statstrip .stat{padding:8px 14px 8px 0;margin-right:14px}
- .auth-hero h1{font-size:28px}
-}
-h1{font-size:32px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
-.eyebrow{font-size:13px;letter-spacing:.08em}
-.btn{font-size:16px;min-height:52px}
-@media(max-width:520px){h1{font-size:28px}}
+.btn{background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border:0;border-radius:14px;padding:14px 18px;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit;min-height:52px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.btn.small{min-height:42px;padding:9px 14px;font-size:14px}.btn.ghost{background:#fff;color:var(--plum);border:1.5px solid var(--line2)}.btn:disabled{opacity:.45;cursor:not-allowed}
+.party{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.party button{width:48px;height:48px;border-radius:50%;border:1.5px solid var(--line2);background:#FDF9F4;font-weight:700;cursor:pointer;font-family:inherit}.party button.on{background:var(--plum);color:#fff;border-color:var(--plum)}
+.guests{display:grid;grid-template-columns:1fr 1fr;gap:14px}.guest{border:1px solid var(--line);border-radius:16px;padding:16px;background:#FFFCF8}
+.options{display:grid;grid-template-columns:1fr 1fr;gap:12px}.option{text-align:left;border:1.5px solid var(--line2);background:#FDF9F4;border-radius:16px;padding:16px;cursor:pointer;font-family:inherit;color:var(--ink)}
+.option.on{border-color:var(--plum2);background:var(--blush);box-shadow:0 0 0 3px var(--blush)}.option ul{margin:8px 0 0;padding-left:18px;color:var(--ink2)}
+.mode{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;background:var(--greenbg);color:var(--green)}.mode.seq{background:#FFF3D6;color:#8A5A00}
+.check{display:flex;gap:11px;align-items:flex-start;color:var(--ink);font-size:14px;line-height:1.55;font-weight:400}.check input{width:21px;height:21px;margin-top:2px;flex:none;accent-color:var(--plum2)}
+.policy{border:1px solid #EAD9A8;background:#FFFBEB;border-radius:14px;padding:14px 16px;margin:14px 0}.policy b{color:#7A5200}
+.photos{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.photo{position:relative}.photo img{width:104px;height:104px;object-fit:cover;border-radius:14px;border:1px solid var(--line2)}
+.photo button{position:absolute;top:5px;right:5px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(43,20,32,.85);color:#fff;cursor:pointer}
+.ok{border-color:#BFE3D2;background:var(--greenbg)}.ok h2{color:var(--green);font-size:23px}
+.modal{position:fixed;inset:0;background:rgba(43,20,32,.55);display:none;align-items:center;justify-content:center;padding:18px;z-index:20}.modal.open{display:flex}
+.modal-box{background:#fff;border-radius:20px;max-width:620px;width:100%;max-height:92vh;overflow:auto}.modal-box img{width:100%;aspect-ratio:10/7;object-fit:cover}.modal-body{padding:22px}
+@media(max-width:900px){.catalog{grid-template-columns:1fr 1fr}}
+@media(max-width:640px){main{padding:24px 14px 56px}h1{font-size:28px}.card{padding:18px}.catalog,.guests,.options{grid-template-columns:1fr}.row>*{flex-basis:100%}}
 </style></head><body><main>
-<p class="eyebrow">Book online · No account needed</p><h1 id="salonName">Book an appointment</h1>
-<p class="sub" id="salonSub">Pick a service, a technician and a time. It takes under a minute.</p>
+<p class="eyebrow">Preview · Book online · No account needed</p><h1 id="salonName">Preview &amp; book</h1>
+<p class="sub" id="salonSub">Browse services, packages and nail designs, then book for yourself or your whole party.</p>
 <div id="app"><div class="card"><p class="note">Loading…</p></div></div>
 </main>
+<div class="modal" id="modal" onclick="if(event.target===this)closeModal()"><div class="modal-box" id="modalBox"></div></div>
 <script>
 const slug=decodeURIComponent(location.pathname.split("/").filter(Boolean).pop()||"");
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let info=null,sel={service:null,tech:"",date:"",slot:null};
+const money=n=>"$"+Number(n||0).toFixed(Number(n)%1?2:0);
+let info=null,filter="all",query="",options=[],selectedOption=null,photos=[];
+let lead={name:"",phone:"",opt:false,consent:false};
+let guests=[{name:"",service_id:"",tech_id:"",catalog_item_id:"",design_id:""}];
+let dateStr="";
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Content-Type":"application/json"}});
  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||("Error "+r.status));return d}
-function salonToday(offsetDays=0){return new Intl.DateTimeFormat("en-CA",{timeZone:info.timezone})
- .format(new Date(Date.now()+offsetDays*86400000))}
+function salonToday(offset=0){return new Intl.DateTimeFormat("en-CA",{timeZone:info.timezone}).format(new Date(Date.now()+offset*86400000))}
 function timeLabel(ms){return new Intl.DateTimeFormat("en-US",{timeZone:info.timezone,hour:"numeric",minute:"2-digit"}).format(new Date(ms))}
+function dayLabel(ms){return new Intl.DateTimeFormat("en-US",{timeZone:info.timezone,weekday:"short",month:"short",day:"numeric"}).format(new Date(ms))}
 async function init(){
  try{info=await api("/api/public/"+encodeURIComponent(slug))}catch(e){
   $("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
- document.title="Book at "+info.salon_name;
+ document.title="Preview & book at "+info.salon_name;
  $("#salonName").textContent=info.salon_name;
- if(!info.online_enabled){
-  $("#salonSub").textContent="Online booking is currently turned off.";
-  $("#app").innerHTML='<div class="card"><p class="note">Please call the salon to book your appointment. We look forward to seeing you.</p></div>';return}
- $("#salonSub").textContent="Pick a service, a technician and a time. Times shown in salon time ("+info.timezone.replace("_"," ")+").";
- sel.date=salonToday(1);
+ if(!info.online_enabled){$("#salonSub").textContent="Online booking is currently turned off.";
+  $("#app").innerHTML='<div class="card"><p class="note">Please call the salon to book. You can still preview our services below when booking reopens.</p></div>'+catalogHtml();return}
+ $("#salonSub").textContent="Preview services, packages and designs first. Then book for 1–6 guests — together with different technicians when possible, or back-to-back. Times are salon time ("+info.timezone.replace("_"," ")+").";
+ dateStr=salonToday(1);
+ guests[0].service_id=(info.services.find(s=>s.name==="Gel manicure")||info.services[0]||{}).id||"";
+ const params=new URLSearchParams(location.search);
+ const pre=params.get("catalog")||params.get("item");
+ if(pre)applyCatalog(pre,false);
+ const preDesign=params.get("design");
+ if(preDesign)applyCatalog(preDesign,false);
  render();
 }
-function techOptions(){const svc=info.services.find(s=>s.id===sel.service);
- const list=info.techs.filter(t=>!svc||t.skills.includes(svc.id));
- return [{id:"",name:"First available",sub:"Fastest option"}]
-  .concat(list.map(t=>({id:t.id,name:t.name,sub:"Request "+t.name})))}
-function render(){
- $("#app").innerHTML=
- '<div class="card"><h2>1. Choose a service</h2><div class="opts">'+
- info.services.map(s=>'<button class="opt '+(sel.service===s.id?"on":"")+'" onclick="pickService(\''+s.id+'\')"><b>'+esc(s.name)+'</b><span>$'+s.price+' · '+s.mins+' min</span></button>').join("")+'</div></div>'+
- '<div class="card"><h2>2. Choose a technician</h2><div class="opts">'+
- techOptions().map(t=>'<button class="opt '+(sel.tech===t.id?"on":"")+'" onclick="pickTech(\''+t.id+'\')"><b>'+esc(t.name)+'</b><span>'+esc(t.sub)+'</span></button>').join("")+'</div></div>'+
- '<div class="card"><h2>3. Pick a day &amp; time</h2>'+
- '<label>Day<input type="date" id="dateIn" value="'+sel.date+'" min="'+salonToday(0)+'" max="'+salonToday(info.booking_max_days)+'" onchange="pickDate(this.value)"></label>'+
- '<div id="slots"><p class="note">'+(sel.service?"Loading open times…":"Choose a service first to see open times.")+'</p></div></div>'+
- '<div class="card"><h2>4. Your details</h2>'+
- '<label>Your name<input type="text" id="bkName" autocomplete="name" placeholder="Jane Smith"></label>'+
- '<label>Mobile phone<input type="tel" id="bkPhone" autocomplete="tel" placeholder="(713) 555-0142"></label>'+
- '<label class="check"><input type="checkbox" id="bkOpt"><span>Text me appointment reminders and occasional offers. Message &amp; data rates may apply. Reply STOP to opt out. (Optional — you can book without this.)</span></label>'+
- '<p class="err" id="bkErr"></p>'+
- '<button class="btn" id="bkBtn" onclick="book()">Book appointment</button>'+
- '<p class="note">No payment needed now. Please arrive 5 minutes early; call the salon if you need to reschedule.</p></div>'+
- '<div class="card"><h2>No time that works? Join the waitlist</h2>'+
- '<p class="note">Tell us what you want and we will text you if a spot opens. First to confirm gets it.</p>'+
- '<label>Your name<input type="text" id="wlName" autocomplete="name" placeholder="Jane Smith"></label>'+
- '<label>Mobile phone<input type="tel" id="wlPhone" autocomplete="tel" placeholder="(713) 555-0142"></label>'+
- '<label>Day you want (optional)<input type="date" id="wlDate" min="'+salonToday(0)+'" max="'+salonToday(info.booking_max_days)+'"></label>'+
- '<label>Earliest time (optional)<input type="time" id="wlFrom"></label>'+
- '<label>Latest time (optional)<input type="time" id="wlTo"></label>'+
- '<label class="check"><input type="checkbox" id="wlOpt"><span>Text me when a spot opens. Message &amp; data rates may apply. Reply STOP to opt out.</span></label>'+
- '<p class="err" id="wlErr"></p><div id="wlOk"></div>'+
- '<button class="btn" id="wlBtn" onclick="joinWaitlist()">Join the waitlist</button></div>';
- if(sel.service)loadSlots();
+function badges(x){return '<div class="badges"><span class="badge">'+esc(x.kind)+'</span>'+
+ (x.featured?'<span class="badge">Featured</span>':"")+(x.is_new?'<span class="badge new">New</span>':"")+
+ (x.seasonal?'<span class="badge season">Seasonal</span>':"")+'</div>'}
+function catalogItems(){
+ return (info.catalog||[]).filter(x=>(filter==="all"||x.category===filter||x.kind===filter)&&
+  (!query||(x.name+" "+x.description+" "+x.category).toLowerCase().includes(query.toLowerCase())))}
+function catalogHtml(){
+ const cats=[["all","All"],["manicure","Manicure"],["pedicure","Pedicure"],["gel","Gel"],["acrylic","Acrylic"],["design","Designs"],["package","Packages"]];
+ return '<section class="card" id="preview"><h2>Preview services, packages &amp; designs</h2>'+
+ '<p class="note">Prices are “from” prices. Designs show the extra charge and extra time added to your service. Images marked Illustration are sample artwork.</p>'+
+ '<div class="toolbar"><input type="search" placeholder="Search French, gel, pedicure…" value="'+esc(query)+'" oninput="query=this.value;renderCatalogOnly()">'+
+ '<div class="chips">'+cats.map(c=>'<button class="chip '+(filter===c[0]?"on":"")+'" onclick="filter=\''+c[0]+'\';render()">'+c[1]+'</button>').join("")+'</div></div>'+
+ '<div id="catalogGrid">'+catalogGridHtml()+'</div></section>'}
+function catalogGridHtml(){
+ const items=catalogItems();
+ if(!items.length)return '<p class="note">No matches. Try another search or category.</p>';
+ return '<div class="catalog">'+items.map(x=>'<article class="item">'+
+  (x.image_url?'<img src="'+esc(x.image_url)+'" alt="'+esc(x.image_alt)+'">':"")+
+  '<div class="item-body">'+badges(x)+'<h3>'+esc(x.name)+'</h3><p class="note">'+esc(x.description)+'</p>'+
+  (x.included_services?.length?'<p class="note">Includes: '+x.included_services.map(s=>esc(s.name)).join(" + ")+'</p>':"")+
+  '<div class="spacer"></div><div class="row" style="align-items:end"><div><span class="price">'+
+  (x.kind==="design"?"+":"from ")+money(x.kind==="design"?x.extra_price:x.price)+'</span><br><span class="note">'+
+  (x.kind==="design"?"+":"")+x.duration_mins+' min</span></div></div>'+
+  '<div class="row"><button class="btn ghost small" onclick="showDetail(\''+x.id+'\')">Details</button>'+
+  '<button class="btn small" onclick="applyCatalog(\''+x.id+'\',true)">'+(x.kind==="design"?"Add design":"Book this")+'</button></div>'+
+  '</div></article>').join("")+'</div>'}
+function renderCatalogOnly(){const el=$("#catalogGrid");if(el)el.innerHTML=catalogGridHtml()}
+function showDetail(id){const x=(info.catalog||[]).find(i=>i.id===id);if(!x)return;
+ $("#modalBox").innerHTML=(x.image_url?'<img src="'+esc(x.image_url)+'" alt="'+esc(x.image_alt)+'">':"")+
+ '<div class="modal-body">'+badges(x)+'<h2 style="margin-top:10px">'+esc(x.name)+'</h2><p>'+esc(x.description)+'</p>'+
+ (x.included_services?.length?'<p><b>Includes:</b> '+x.included_services.map(s=>esc(s.name)+" ("+s.mins+" min)").join(" + ")+'</p>':"")+
+ '<p><span class="price">'+(x.kind==="design"?"+":"from ")+money(x.kind==="design"?x.extra_price:x.price)+'</span> · '+
+ (x.kind==="design"?"+":"")+x.duration_mins+' minutes</p>'+
+ '<p class="note">Final price can vary with length, removal, repairs or extra art. Your technician will confirm before starting.</p>'+
+ '<div class="row"><button class="btn ghost" onclick="closeModal()">Keep browsing</button>'+
+ '<button class="btn" onclick="closeModal();applyCatalog(\''+x.id+'\',true)">'+(x.kind==="design"?"Add design":"Book this")+'</button></div></div>';
+ $("#modal").classList.add("open")}
+function closeModal(){$("#modal").classList.remove("open")}
+function applyCatalog(id,scroll){
+ const x=(info.catalog||[]).find(i=>i.id===id);if(!x)return;
+ if(x.kind==="design"){guests[0].design_id=x.id}
+ else{guests[0].catalog_item_id=x.id;guests[0].service_id=x.service_id;guests[0].tech_id=""}
+ options=[];selectedOption=null;render();
+ if(scroll)setTimeout(()=>$("#booking")?.scrollIntoView({behavior:"smooth"}),50);
 }
-function pickService(id){sel.service=id;sel.slot=null;
- if(sel.tech&&!techOptions().some(t=>t.id===sel.tech))sel.tech="";render()}
-function pickTech(id){sel.tech=id;sel.slot=null;render()}
-function pickDate(v){sel.date=v;sel.slot=null;loadSlots()}
-async function loadSlots(){const box=$("#slots");if(!box)return;
- box.innerHTML='<p class="note">Loading open times…</p>';
- try{const q=new URLSearchParams({service_id:sel.service,date:sel.date});
-  if(sel.tech)q.set("tech_id",sel.tech);
-  const r=await api("/api/public/"+encodeURIComponent(slug)+"/availability?"+q);
-  if(!r.slots.length){box.innerHTML='<p class="note">No open times this day. Please try another day'+(sel.tech?" or choose First available":"")+'.</p>';return}
-  box.innerHTML='<div class="slots">'+r.slots.map(s=>'<button class="slot '+(sel.slot===s.starts_at?"on":"")+'" onclick="pickSlot('+s.starts_at+')">'+timeLabel(s.starts_at)+'</button>').join("")+'</div>';
+function serviceOptions(g){
+ return info.services.map(s=>'<option value="'+s.id+'" '+(g.service_id===s.id?"selected":"")+'>'+
+ esc(s.name)+' · '+money(s.price)+' · '+s.mins+' min</option>').join("")}
+function designOptions(g){
+ const designs=(info.catalog||[]).filter(x=>x.kind==="design");
+ return '<option value="">No design add-on</option>'+designs.map(x=>'<option value="'+x.id+'" '+
+ (g.design_id===x.id?"selected":"")+'>'+esc(x.name)+' · +'+money(x.extra_price)+' · +'+x.extra_mins+' min</option>').join("")}
+function techOptions(g){
+ const pkg=(info.catalog||[]).find(x=>x.service_id===g.service_id&&x.kind==="package");
+ const list=info.techs.filter(t=>t.skills.includes(g.service_id)||
+  (pkg&&pkg.included_service_ids.length&&pkg.included_service_ids.every(id=>t.skills.includes(id))));
+ return '<option value="">First available</option>'+list.map(t=>'<option value="'+t.id+'" '+
+ (g.tech_id===t.id?"selected":"")+'>Request '+esc(t.name)+'</option>').join("")}
+function selectedNames(){
+ const g=guests[0],cat=(info.catalog||[]).find(x=>x.id===g.catalog_item_id),
+ des=(info.catalog||[]).find(x=>x.id===g.design_id);
+ return [cat?cat.name:"",des?des.name:""].filter(Boolean).join(" + ")}
+function render(){
+ $("#app").innerHTML=catalogHtml()+
+ '<section class="card" id="booking"><h2>Book for 1–6 guests</h2>'+
+ '<p class="note">Each guest can choose a different service, design and technician. We first look for a time when everyone can be served together; if there are not enough technicians, we clearly show back-to-back times.</p>'+
+ (selectedNames()?'<p class="policy"><b>Selected from preview:</b> '+esc(selectedNames())+' for Guest 1. You can change it below.</p>':"")+
+ '<h3>How many guests?</h3><div class="party">'+[1,2,3,4,5,6].map(n=>'<button class="'+(guests.length===n?"on":"")+'" onclick="setParty('+n+')">'+n+'</button>').join("")+'</div>'+
+ '<div class="guests">'+guests.map((g,i)=>'<div class="guest"><h3>Guest '+(i+1)+(i===0?" (you)":"")+'</h3>'+
+ '<label>Name<input type="text" value="'+esc(g.name)+'" placeholder="'+(i===0?"Your name":"Guest name")+'" oninput="guests['+i+'].name=this.value"></label>'+
+ '<label>Service or package<select onchange="setGuestService('+i+',this.value)">'+serviceOptions(g)+'</select></label>'+
+ '<label>Nail design add-on<select onchange="guests['+i+'].design_id=this.value;clearOptions()">'+designOptions(g)+'</select></label>'+
+ '<label>Technician<select onchange="guests['+i+'].tech_id=this.value;clearOptions()">'+techOptions(g)+'</select></label></div>').join("")+'</div>'+
+ '<div class="row" style="margin-top:16px"><label>Day<input type="date" value="'+dateStr+'" min="'+salonToday(0)+'" max="'+salonToday(info.booking_max_days)+'" onchange="dateStr=this.value;clearOptions()"></label>'+
+ '<div><label>&nbsp;</label><button class="btn" style="width:100%" onclick="findTimes()">Find open times</button></div></div>'+
+ '<div id="options">'+optionsHtml()+'</div>'+
+ depositHtml()+
+ '<h3 style="margin-top:22px">Inspiration photos (optional)</h3>'+
+ '<p class="note">Upload 1–3 JPG, PNG or WebP photos. We compress them in your browser before sending. Photos are shared only with this salon for your appointment and are deleted if the appointment is cancelled.</p>'+
+ '<input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp" multiple onchange="addPhotos(this.files)">'+
+ '<div class="photos">'+photos.map((p,i)=>'<div class="photo"><img src="'+p.data_url+'" alt="Inspiration photo '+(i+1)+'"><button onclick="removePhoto('+i+')" aria-label="Remove photo">×</button></div>').join("")+'</div>'+
+ (photos.length?'<label class="check"><input type="checkbox" '+(lead.consent?"checked":"")+' onchange="lead.consent=this.checked"><span>I agree to share these inspiration photos with the salon for this appointment.</span></label>':"")+
+ '<h3 style="margin-top:22px">Your details</h3>'+
+ '<div class="row"><label>Your name<input type="text" value="'+esc(lead.name)+'" autocomplete="name" placeholder="Jane Smith" oninput="lead.name=this.value;if(!guests[0].name)guests[0].name=this.value"></label>'+
+ '<label>Mobile phone<input type="tel" value="'+esc(lead.phone)+'" autocomplete="tel" placeholder="(713) 555-0142" oninput="lead.phone=this.value"></label></div>'+
+ '<label class="check"><input type="checkbox" '+(lead.opt?"checked":"")+' onchange="lead.opt=this.checked"><span>Text me one confirmation for the whole party, reminders and occasional offers. Message &amp; data rates may apply. Reply STOP to opt out. (Optional)</span></label>'+
+ '<p class="err" id="bkErr"></p><button class="btn" id="bkBtn" style="width:100%" onclick="book()">Confirm booking</button>'+
+ '<p class="note">Please arrive 5 minutes early. Call the salon if you need to reschedule.</p></section>'+
+ waitlistHtml();
+}
+function waitlistHtml(){
+ return '<section class="card"><h2>No time that works? Join the waitlist</h2>'+
+ '<p class="note">Tell us what you want and we will text you if a spot opens. First to confirm gets it.</p>'+
+ '<div class="row"><label>Your name<input type="text" id="wlName" autocomplete="name"></label>'+
+ '<label>Mobile phone<input type="tel" id="wlPhone" autocomplete="tel"></label>'+
+ '<label>Day (optional)<input type="date" id="wlDate" min="'+salonToday(0)+'" max="'+salonToday(info.booking_max_days)+'"></label></div>'+
+ '<label class="check"><input type="checkbox" id="wlOpt"><span>Text me when a spot opens. Reply STOP to opt out.</span></label>'+
+ '<p class="err" id="wlErr"></p><div id="wlOk"></div><button class="btn ghost" id="wlBtn" onclick="joinWaitlist()">Join the waitlist</button></section>'}
+function depositHtml(){
+ if(!info.deposit?.enabled)return '<p class="note" style="margin-top:14px">No deposit is required by this salon for online booking.</p>';
+ const est=selectedOption?.deposit;
+ return '<div class="policy"><b>Deposit policy:</b> '+esc(info.deposit.policy_text)+
+ (est?'<br><b>Estimated deposit for this party: '+money(est.total)+'</b>'+(est.total?" — payable through the salon’s own payment link after booking. It is not marked paid until the salon or payment provider confirms receipt.":" — no deposit due for the selected services."):"")+
+ '</div>'}
+function optionsHtml(){
+ if(!options.length)return '<p class="note">Choose services and a day, then tap “Find open times”.</p>';
+ return '<h3 style="margin:18px 0 10px">Open times for your party</h3><div class="options">'+options.map((o,i)=>
+ '<button class="option '+(selectedOption===o?"on":"")+'" onclick="selectOption('+i+')">'+
+ '<span class="mode '+(o.mode==="sequential"?"seq":"")+'">'+(o.mode==="parallel"?"Together · same start time":"Back-to-back · one after another")+'</span>'+
+ '<h3 style="margin-top:8px">'+dayLabel(o.starts_at)+' · '+timeLabel(o.starts_at)+'–'+timeLabel(o.ends_at)+'</h3><ul>'+
+ o.assignments.map(a=>'<li>'+esc(a.guest_name)+': '+esc(a.service_name)+(a.design_name?" + "+esc(a.design_name):"")+' with '+esc(a.tech_name)+' at '+timeLabel(a.starts_at)+'</li>').join("")+
+ '</ul>'+(o.deposit?.total?'<p class="note"><b>Deposit due:</b> '+money(o.deposit.total)+'</p>':"")+'</button>').join("")+'</div>'}
+function clearOptions(){options=[];selectedOption=null;const el=$("#options");if(el)el.innerHTML=optionsHtml()}
+function setParty(n){
+ while(guests.length<n)guests.push({name:"",service_id:guests[0].service_id,tech_id:"",catalog_item_id:guests[0].catalog_item_id,design_id:""});
+ guests=guests.slice(0,n);options=[];selectedOption=null;render()}
+function setGuestService(i,id){
+ guests[i].service_id=id;guests[i].tech_id="";
+ const cat=(info.catalog||[]).find(x=>x.service_id===id&&x.kind!=="design");
+ guests[i].catalog_item_id=cat?cat.id:"";options=[];selectedOption=null;render()}
+async function findTimes(){
+ const box=$("#options");box.innerHTML='<p class="note">Finding times for the whole party…</p>';
+ try{
+  const r=await api("/api/public/"+encodeURIComponent(slug)+"/group-availability",{method:"POST",body:JSON.stringify({
+   date:dateStr,phone:lead.phone,guests:guests.map((g,i)=>({name:g.name||(i===0?lead.name:"")||("Guest "+(i+1)),
+    service_id:g.service_id,tech_id:g.tech_id||undefined,catalog_item_id:g.catalog_item_id||undefined,
+    design_id:g.design_id||undefined}))})});
+  options=r.options;selectedOption=options[0]||null;
+  box.innerHTML=options.length?optionsHtml():'<p class="note">No time fits the whole party this day. Try another day, fewer design add-ons, or First available.</p>';
+  renderDepositOnly();
  }catch(e){box.innerHTML='<p class="err">'+esc(e.message)+'</p>'}}
-function pickSlot(ms){sel.slot=ms;loadSlots()}
-async function book(){const err=$("#bkErr");err.textContent="";
- const name=$("#bkName").value.trim(),phone=$("#bkPhone").value.trim();
- if(!sel.service){err.textContent="Please choose a service.";return}
- if(!sel.slot){err.textContent="Please pick an open time.";return}
- if(!name){err.textContent="Please enter your name.";return}
- if(phone.replace(/\D/g,"").length<7){err.textContent="Please enter a valid mobile phone.";return}
+function renderDepositOnly(){/* deposit estimate is inside each option and policy box refreshes on next render */}
+function selectOption(i){selectedOption=options[i];$("#options").innerHTML=optionsHtml();render()}
+async function compressPhoto(file){
+ if(!["image/jpeg","image/png","image/webp"].includes(file.type))throw new Error(file.name+" is not JPG, PNG or WebP.");
+ const url=URL.createObjectURL(file);
+ try{
+  const img=await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=url});
+  const scale=Math.min(1,1280/Math.max(img.width,img.height));
+  const canvas=document.createElement("canvas");
+  canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
+  canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);
+  return {data_url:canvas.toDataURL("image/jpeg",0.82),guest_index:0};
+ }finally{URL.revokeObjectURL(url)}}
+async function addPhotos(files){
+ const err=$("#bkErr");err.textContent="";
+ try{
+  for(const file of [...files]){
+   if(photos.length>=3)throw new Error("Please upload at most 3 inspiration photos.");
+   photos.push(await compressPhoto(file));
+  }
+  render();
+ }catch(e){err.textContent=e.message}}
+function removePhoto(i){photos.splice(i,1);render()}
+async function book(){
+ const err=$("#bkErr");err.textContent="";
+ if(!selectedOption){err.textContent="Please find and select an open time for your party.";return}
+ if(!lead.name.trim()){err.textContent="Please enter your name.";return}
+ if(lead.phone.replace(/\D/g,"").length<7){err.textContent="Please enter a valid mobile phone.";return}
+ if(photos.length&&!lead.consent){err.textContent="Please confirm you agree to share the inspiration photos with the salon.";return}
  const btn=$("#bkBtn");btn.disabled=true;btn.textContent="Booking…";
- try{const r=await api("/api/public/"+encodeURIComponent(slug)+"/book",{method:"POST",body:JSON.stringify({
-   service_id:sel.service,tech_id:sel.tech||undefined,starts_at:sel.slot,name,phone,
-   sms_opt_in:$("#bkOpt").checked})});
-  $("#app").innerHTML='<div class="card ok"><h2>You\'re booked!</h2>'+
-   '<p><b>'+esc(r.service_name)+'</b> with <b>'+esc(r.tech_name)+'</b><br>'+esc(r.when_text)+' at '+esc(r.salon_name)+'</p>'+
-   '<p class="note">We saved your appointment. '+( $("#bkOpt")&&$("#bkOpt").checked?"":"")+
-   'Please arrive 5 minutes early. Need to change it? Call the salon and we will help.</p>'+
-   '<button class="btn" onclick="location.reload()">Book another appointment</button></div>';
+ try{
+  const r=await api("/api/public/"+encodeURIComponent(slug)+"/book-group",{method:"POST",body:JSON.stringify({
+   name:lead.name.trim(),phone:lead.phone.trim(),sms_opt_in:lead.opt,
+   starts_at:selectedOption.starts_at,mode:selectedOption.mode,
+   guests:guests.map((g,i)=>({name:g.name||(i===0?lead.name:"")||("Guest "+(i+1)),
+    service_id:g.service_id,tech_id:g.tech_id||undefined,catalog_item_id:g.catalog_item_id||undefined,
+    design_id:g.design_id||undefined})),
+   photos,photo_consent:lead.consent})});
+  $("#app").innerHTML='<section class="card ok"><h2>You\'re booked!</h2>'+
+  '<p><b>'+esc(r.party_size)+' guest'+(r.party_size>1?"s":"")+'</b> · '+(r.mode==="parallel"?"together":"back-to-back")+' at '+esc(r.salon_name)+'</p><ul>'+
+  r.appointments.map(a=>'<li>'+esc(a.guest_name)+': '+esc(a.service_name)+(a.design_name?" + "+esc(a.design_name):"")+' with '+esc(a.tech_name)+' · '+esc(a.when_text)+'</li>').join("")+'</ul>'+
+  (r.photos_saved?'<p class="note">'+r.photos_saved+' inspiration photo(s) saved for your technician.</p>':"")+
+  (r.deposit?.total?'<div class="policy"><b>Deposit due: '+money(r.deposit.total)+'</b><br>'+esc(r.deposit.note)+
+   (r.deposit.payment_url?'<br><br><a class="btn small" href="'+esc(r.deposit.payment_url)+'" target="_blank" rel="noopener">Pay deposit securely</a>':"")+'</div>'
+   :'<p class="note">No deposit required for this booking.</p>')+
+  '<p class="note">Please arrive 5 minutes early. Need to change it? Call the salon and we will help.</p>'+
+  '<button class="btn" onclick="location.reload()">Preview &amp; book another</button></section>';
   window.scrollTo(0,0);
- }catch(e){err.textContent=e.message;btn.disabled=false;btn.textContent="Book appointment";loadSlots()}
+ }catch(e){err.textContent=e.message;btn.disabled=false;btn.textContent="Confirm booking";findTimes()}
 }
 async function joinWaitlist(){
  const err=$("#wlErr");err.textContent="";
  const name=$("#wlName").value.trim(),phone=$("#wlPhone").value.trim();
  if(!name){err.textContent="Please enter your name.";return}
- if(phone.replace(/\D/g,"").length<10){err.textContent="Please enter a valid mobile phone so we can text you.";return}
- if(!$("#wlOpt").checked){err.textContent="Please tick the text box so we can text you when a spot opens.";return}
- const toMin=v=>{if(!v)return undefined;const[a,b]=v.split(":").map(Number);return a*60+b};
- const btn=$("#wlBtn");btn.disabled=true;btn.textContent="Joining…";
- try{
-  const r=await api("/api/public/"+encodeURIComponent(slug)+"/waitlist",{method:"POST",body:JSON.stringify({
-   name,phone,service_id:sel.service||undefined,tech_id:sel.tech||undefined,
-   date:$("#wlDate").value||undefined,window_start_min:toMin($("#wlFrom").value),
-   window_end_min:toMin($("#wlTo").value),sms_opt_in:true})});
+ if(phone.replace(/\D/g,"").length<10){err.textContent="Please enter a valid mobile phone.";return}
+ if(!$("#wlOpt").checked){err.textContent="Please tick the text box so we can text you.";return}
+ const btn=$("#wlBtn");btn.disabled=true;
+ try{const r=await api("/api/public/"+encodeURIComponent(slug)+"/waitlist",{method:"POST",body:JSON.stringify({
+  name,phone,service_id:guests[0].service_id,tech_id:guests[0].tech_id||undefined,
+  date:$("#wlDate").value||undefined,sms_opt_in:true})});
   $("#wlOk").innerHTML='<p class="note" style="color:var(--green);font-weight:700">'+esc(r.message)+'</p>';
   btn.textContent="You're on the waitlist";
- }catch(e){err.textContent=e.message;btn.disabled=false;btn.textContent="Join the waitlist"}
-}
+ }catch(e){err.textContent=e.message;btn.disabled=false}}
 init();
 </script></body></html>

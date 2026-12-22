@@ -257,6 +257,18 @@ input,select,textarea{font-size:16px}
 .calblock b{font-size:15px}
 td .btn.small{white-space:nowrap}
 th{white-space:nowrap}
+/* v2.2 preview catalog + chi tiết lịch */
+.cataloggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.catalogcard{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#fff}
+.catalogcard img{width:100%;aspect-ratio:10/7;object-fit:cover;display:block;background:var(--blush)}
+.catalogcard .body{padding:14px}.catalogcard h3{margin:6px 0 4px;font-size:16px}
+.catalogcard.hiddenitem{opacity:.55}.checkline{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink)}
+.checkline input{width:20px;height:20px;accent-color:var(--plum2)}
+.modal{position:fixed;inset:0;background:rgba(43,20,32,.55);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+.modal.open{display:flex}.modal-box table{display:block;overflow-x:auto}.modal-box{background:#fff;border-radius:18px;max-width:760px;width:100%;max-height:92vh;overflow:auto;padding:22px}
+.photo-grid{display:flex;gap:10px;flex-wrap:wrap}.photo-grid img{width:150px;height:150px;object-fit:cover;border-radius:14px;border:1px solid var(--line2)}
+.deposit-note{border:1px solid #EAD9A8;background:#FFFBEB;border-radius:14px;padding:14px 16px}
+@media(max-width:640px){.cataloggrid{grid-template-columns:1fr}.modal-box{padding:16px}}
 </style></head><body>
 <div id="shell">
 <aside id="sidebar">
@@ -278,10 +290,10 @@ th{white-space:nowrap}
  <nav class="drawer-nav" id="drawerNav"></nav>
  <div class="sidefoot"><button onclick="logout()">Đăng xuất</button></div>
 </div></div>
-<div id="toast"></div><div id="quickbar"></div>
+<div id="toast"></div><div id="quickbar"></div><div class="modal" id="modal" onclick="if(event.target===this)closeModal()"><div class="modal-box" id="modalBox"></div></div>
 <script>
 let token=localStorage.getItem("tn-token")||"",me=null,db=null,tab="dashboard";
-const TABS=[["dashboard","Tổng quan"],["leak","Tiền bị rò & Pilot"],["setup","Cài đặt 15 phút"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["inbox","Tin nhắn"],["waitlist","Danh sách chờ"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["marketing","Marketing"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
+const TABS=[["dashboard","Tổng quan"],["leak","Tiền bị rò & Pilot"],["setup","Cài đặt 15 phút"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["inbox","Tin nhắn"],["waitlist","Danh sách chờ"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["marketing","Marketing"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["catalog","Xem trước & mẫu"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
 
 const ICONS={
  dashboard:'<path d="M4 11.5 12 4l8 7.5"/><path d="M6 10v10h12V10"/>',
@@ -291,6 +303,7 @@ const ICONS={
  inbox:'<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H9l-5 4z"/>',
  checkout:'<rect x="3.5" y="6" width="17" height="13" rx="2.5"/><path d="M3.5 10h17"/>',
  customers:'<circle cx="9" cy="8.5" r="3.5"/><path d="M3.5 20c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 5.6a3.5 3.5 0 0 1 0 5.9M17.8 15.3c1.6.7 2.5 2.2 2.8 4.7"/>',
+ catalog:'<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
  online:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/>',
  marketing:'<path d="M4 10v4l11 5V5z"/><path d="M15 8.5a4 4 0 0 1 0 7M7 14.5V19a1.8 1.8 0 0 0 3.6 0v-3.4"/>',
  winback:'<path d="M12 20.5S4 15.5 4 9.6A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.6c0 5.9-8 10.9-8 10.9z"/>',
@@ -305,7 +318,7 @@ const ICONS={
  plus:'<path d="M12 5v14M5 12h14"/>'};
 const icon=n=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[n]||ICONS.more)+'</svg>';
 const GROUPS=[["Vận hành",["dashboard","appointments","queue","waitlist","inbox","checkout"]],
- ["Khách hàng",["customers","online","marketing","winback"]],
+ ["Khách hàng",["customers","online","catalog","marketing","winback"]],
  ["Quản lý",["services","report","leak","staff","audit","setup","account"]]];
 function navHTML(){const vis=Object.fromEntries(visibleTabs());let h="";
  for(const [g,ids] of GROUPS){const items=ids.filter(id=>vis[id]);if(!items.length)continue;
@@ -316,7 +329,7 @@ function topSearchGo(){const q=$("#topSearch").value;go("customers");const el=$(
 const roleName=r=>({owner:"chủ tiệm",receptionist:"lễ tân",tech:"thợ"}[r]||r);
 function visibleTabs(){return TABS.filter(t=>{
  if(t[0]==="staff"||t[0]==="audit"||t[0]==="leak"||t[0]==="setup")return me&&me.role==="owner";
- if(t[0]==="report"||t[0]==="online"||t[0]==="inbox"||t[0]==="waitlist"||t[0]==="marketing")return me&&me.role!=="tech";
+ if(t[0]==="report"||t[0]==="online"||t[0]==="catalog"||t[0]==="inbox"||t[0]==="waitlist"||t[0]==="marketing")return me&&me.role!=="tech";
  return true})}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -374,7 +387,7 @@ function render(){document.body.classList.remove("auth");toggleDrawer(false);
  const qb=[["dashboard","Tổng quan"],["appointments","Lịch hẹn"],["queue","Walk-in"],["inbox","Tin nhắn"]];
  $("#quickbar").innerHTML=me?qb.map((x,i)=>'<button class="'+(i===2?"primary":tab===x[0]?"on":"")+'" onclick="go(\''+x[0]+'\')">'+icon(i===2?"plus":x[0])+'<span>'+x[1]+'</span></button>').join("")+
   '<button onclick="toggleDrawer(true)">'+icon("more")+'<span>Thêm</span></button>':"";
- ({dashboard,leak,setup,queue,appointments,inbox,waitlist,customers,checkout,winback,marketing,services,online,report,staff,audit,account}[tab]||dashboard)();alignNumericCells()}
+ ({dashboard,leak,setup,queue,appointments,inbox,waitlist,customers,checkout,winback,marketing,services,online,catalog,report,staff,audit,account}[tab]||dashboard)();alignNumericCells()}
 function go(t){tab=t;render();window.scrollTo({top:0})}
 async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}token="";localStorage.removeItem("tn-token");showLogin()}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3200)}
@@ -388,6 +401,9 @@ function statStrip(o){const items=[];
   [o.v11.unread_messages,"tin chưa đọc","inbox"],
   [o.v11.waitlist_waiting,"khách đang chờ chỗ","waitlist"],
   [o.v11.waitlist_filled_7d,"chỗ hủy đã lấp (7 ngày)","waitlist"])}
+ if(o.v22){items.push([o.v22.group_bookings_30d,"lịch nhóm (30 ngày)","appointments"],
+  [o.v22.deposit_pending_count,"lịch chờ cọc","appointments"],
+  [o.v22.inspiration_photos_unviewed,"ảnh mẫu chưa xem","appointments"])}
  if(o.marketing){items.push([o.marketing.posts_pending,"bài chờ duyệt","marketing"],
   [o.marketing.posts_posted_30d,"bài đã đăng (30 ngày)","marketing"],
   [o.marketing.avg_stars||0,"điểm sao trung bình","marketing"," ★"],
@@ -456,7 +472,7 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
  '<p class="note">Tin nhắn đang xếp hàng trên máy chủ; gửi SMS thật cần Twilio + A2P 10DLC bằng EIN của tiệm. Chỉ khách đã đồng ý nhận tin mới được xếp tin.</p></div>'}
 function apptTable(list){if(!list.length)return '<p class="note">Chưa có lịch nào.</p>';
  return '<table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th></tr>'+
- list.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td></tr>').join("")+'</table>'}
+ list.map(a=>'<tr><td>'+esc(a.guest_name||a.walkin_name||cust(a.customer_id)?.name||"—")+(a.group_size>1?' <span class="pill gold">Nhóm '+a.group_size+'</span>':"")+'</td><td>'+esc(svc(a.service_id).name)+(a.design_name?'<br><span class="note">+ '+esc(a.design_name)+'</span>':"")+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+depositText(a)+'</td><td>'+pill(a.status)+'</td></tr>').join("")+'</table>'}
 function inShiftNow(techId){const rows=(db.schedules||[]).filter(x=>x.tech_id===techId);
  const offs=(db.days_off||[]).filter(x=>x.tech_id===techId);
  if(!rows.length&&!offs.length)return true;
@@ -636,6 +652,7 @@ function online(){const sal=db.salon||{};const link=location.origin+"/book/"+(sa
  '<label>Đặt xa nhất (ngày)<input name="booking_max_days" type="number" min="1" max="90" value="'+(sal.booking_max_days??30)+'"></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%" '+(me.role!=="owner"?"disabled title='Chỉ chủ tiệm đổi được'":"")+'>Lưu cài đặt</button></label></form>'+
  (me.role!=="owner"?'<p class="note">Chỉ chủ tiệm bật/tắt và đổi khoảng đặt trước được.</p>':"")+'</div>'+
+ depositSettingsHtml()+
  '<div class="card"><h2>Giờ làm việc của thợ</h2>'+
  '<label style="max-width:300px">Chọn thợ<select onchange="schedTechId=this.value;render()">'+
  db.techs.map(t=>'<option value="'+t.id+'" '+(t.id===schedTechId?"selected":"")+'>'+esc(t.name)+'</option>').join("")+'</select></label>'+
@@ -654,6 +671,10 @@ function online(){const sal=db.salon||{};const link=location.origin+"/book/"+(sa
  '<button class="btn" onclick="clearDaysOff()">Xóa hết ngày nghỉ</button>'+
  '<button class="btn primary" onclick="saveSchedule()">Lưu giờ làm việc</button></div>'+
  '<p class="note">Bỏ tích một ngày nghĩa là thợ nghỉ cố định ngày đó hằng tuần. Ngày nghỉ riêng dùng cho nghỉ phép, về Việt Nam, việc gia đình.</p></div>';
+ const depForm=$("#depositCfg");if(depForm)depForm.onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  f.enabled=f.enabled==="1";f.value=+f.value;f.long_mins=+f.long_mins;f.cancel_hours=+f.cancel_hours;
+  act(()=>api("/api/settings/deposit",{method:"PUT",body:JSON.stringify(f)}),
+   "Đã lưu chính sách cọc. Khách thấy chính sách trước khi xác nhận đặt lịch.")};
  $("#onlineCfg").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   f.online_enabled=f.online_enabled==="1";f.booking_min_hours=+f.booking_min_hours;f.booking_max_days=+f.booking_max_days;
   act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify(f)}),"Đã lưu cài đặt đặt lịch online.")};
@@ -700,9 +721,25 @@ function editCust(id){const c=cust(id);if(!c)return;const name=prompt("Tên khá
  act(()=>api("/api/customers/"+id,{method:"PATCH",body:JSON.stringify({name,phone,note,sms_opt_in:opt})}))}
 function delCust(id){const c=cust(id);if(c&&confirm("Xóa khách "+c.name+"? Khách còn lịch hẹn sắp tới sẽ bị máy chủ chặn."))act(()=>api("/api/customers/"+id,{method:"DELETE"}))}
 
+function depositLabel(st){return {not_required:"Không yêu cầu",pending:"Chờ thanh toán",paid:"Đã xác nhận nhận cọc",
+ refund_pending:"Chờ hoàn cọc",refunded:"Đã hoàn",forfeited:"Mất cọc",waived:"Đã miễn cọc",
+ unpaid_late_cancel:"Hủy muộn chưa trả cọc",unpaid_noshow:"No-show chưa trả cọc",mixed:"Nhiều trạng thái"}[st]||st||"Không yêu cầu"}
+function depositText(a){const amt=a.deposit_amount||a.deposit||0;
+ if(!amt)return '<span class="note">—</span>';
+ const cls=a.deposit_status==="paid"?"green":a.deposit_status==="pending"?"gold":"red";
+ return money(amt)+'<br><span class="pill '+cls+'">'+depositLabel(a.deposit_status)+'</span>'}
 function apptRows(list){if(!list.length)return '<p class="note">Không có lịch nào khớp.</p>';
- return '<table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th><th></th></tr>'+
- list.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+(a.source==="online"?' <span class="pill green">Online</span>':"")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td><td><button class="btn small" onclick="apptStatus(\''+a.id+'\',\'confirmed\')">Xác nhận</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'noshow\')">No-show</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'cancelled\')">Hủy</button></td></tr>').join("")+'</table>'}
+ return '<table><tr><th>Khách</th><th>Dịch vụ / mẫu</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th><th></th></tr>'+
+ list.map(a=>'<tr><td><b>'+esc(a.guest_name||a.walkin_name||cust(a.customer_id)?.name||"—")+'</b>'+
+  (a.source==="online"?' <span class="pill green">Online</span>':"")+
+  (a.group_size>1?' <span class="pill gold">Nhóm '+a.group_size+' người</span>':"")+
+  (a.photo_count?' <span class="pill pink">'+a.photo_count+' ảnh mẫu</span>':"")+'</td>'+
+  '<td>'+esc(svc(a.service_id).name)+(a.design_name?'<br><span class="note">Mẫu: '+esc(a.design_name)+' (+'+money(a.design_extra_price)+', +'+a.design_extra_mins+' phút)</span>':"")+'</td>'+
+  '<td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+depositText(a)+'</td><td>'+pill(a.status)+'</td>'+
+  '<td><button class="btn small primary" onclick="showApptDetail(\''+a.id+'\')">Chi tiết</button> '+
+  '<button class="btn small" onclick="apptStatus(\''+a.id+'\',\'confirmed\')">Xác nhận</button> '+
+  '<button class="btn small" onclick="apptStatus(\''+a.id+'\',\'noshow\')">No-show</button> '+
+  '<button class="btn small" onclick="apptStatus(\''+a.id+'\',\'cancelled\')">Hủy</button></td></tr>').join("")+'</table>'}
 function filterApptDate(v){const list=v?db.appointments.filter(a=>a.starts_at&&new Intl.DateTimeFormat("en-CA",{timeZone:me.timezone||"America/Chicago"}).format(new Date(a.starts_at))===v):db.appointments;
  $("#apptList").innerHTML=apptRows(list)}
 function custRows(list){if(!list.length)return '<p class="note">Không tìm thấy khách nào khớp.</p>';
@@ -734,15 +771,18 @@ async function staff(){$("#app").innerHTML='<div class="card"><h2>Nhân viên</h
  '<label>Tên nhân viên<input name="name" required></label><label>Email đăng nhập<input name="email" type="email" required></label>'+
  '<label>Mật khẩu tạm (từ 8 ký tự)<input name="password" type="password" required></label>'+
  '<label>Vai trò<select name="role"><option value="receptionist">Lễ tân</option><option value="tech">Thợ</option></select></label>'+
+ '<label>Gắn với thợ (nếu là tài khoản thợ)<select name="tech_id"><option value="">Chưa gắn</option>'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Tạo tài khoản</button></label></form>'+
  '<p class="note">Lễ tân: đặt lịch, chia turn, checkout, xem báo cáo; không quản lý tài khoản. Thợ: xem lịch và hàng chờ; không xem lương người khác, không xuất CSV, không sửa dịch vụ/hồ sơ. Nhân viên nên đổi mật khẩu tạm trong tab Tài khoản ngay lần đầu đăng nhập.</p></div>'+
  '<div class="card"><h2>Tài khoản của tiệm ('+r.staff.length+')</h2><table><tr><th>Tên</th><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr>'+
- r.staff.map(u=>'<tr><td><b>'+esc(u.name)+'</b></td><td>'+esc(u.email)+'</td><td>'+roleName(u.role)+'</td><td>'+(u.active?'<span class="pill green">Đang hoạt động</span>':'<span class="pill red">Đã khóa</span>')+'</td><td>'+
+ r.staff.map(u=>'<tr><td><b>'+esc(u.name)+'</b></td><td>'+esc(u.email)+'</td><td>'+roleName(u.role)+(u.role==="tech"?'<br><select onchange="linkStaffTech(\''+u.id+'\',this.value)" style="margin-top:6px"><option value="">Chưa gắn thợ</option>'+db.techs.map(t=>'<option value="'+t.id+'" '+(u.tech_id===t.id?"selected":"")+'>'+esc(t.name)+'</option>').join("")+'</select>':"")+'</td><td>'+(u.active?'<span class="pill green">Đang hoạt động</span>':'<span class="pill red">Đã khóa</span>')+'</td><td>'+
  (u.role==="owner"?"":'<button class="btn small" onclick="toggleStaff(\''+u.id+'\','+(u.active?0:1)+')">'+(u.active?"Khóa":"Mở khóa")+'</button> '+
  '<button class="btn small" onclick="resetStaffPw(\''+u.id+'\',\''+esc(u.name)+'\')">Đặt lại mật khẩu</button> '+
  '<button class="btn small" onclick="resetStaffToken(\''+u.id+'\',\''+esc(u.name)+'\')">Tạo mã đặt lại</button>')+'</td></tr>').join("")+'</table></div>';
  $("#staffForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/staff",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}))};
 }
+function linkStaffTech(id,techId){act(()=>api("/api/staff/"+id,{method:"PATCH",body:JSON.stringify({tech_id:techId})}),
+ "Đã gắn tài khoản với thợ. Thợ chỉ xem ảnh mẫu của lịch được giao.")}
 function toggleStaff(id,active){if(confirm(active?"Mở khóa tài khoản này?":"Khóa tài khoản này? Nhân viên sẽ bị đăng xuất ngay."))act(()=>api("/api/staff/"+id,{method:"PATCH",body:JSON.stringify({active:!!active})}))}
 function resetStaffPw(id,name){const pw=prompt("Mật khẩu mới cho "+name+" (từ 8 ký tự)");if(!pw)return;
  act(async()=>{await api("/api/staff/"+id+"/reset-password",{method:"POST",body:JSON.stringify({new_password:pw})});alert("Đã đặt lại mật khẩu cho "+name+".")})}
@@ -1029,6 +1069,166 @@ async function downloadBanner(){try{const {blob,template}=await fetchBannerBlob(
  catch(e){alert(e.message)}}
 
 
+
+// --- v2.2: xem trước & mẫu, cọc, chi tiết lịch nhóm/ảnh ---
+function closeModal(){$("#modal").classList.remove("open")}
+async function loadAuthImages(root=document){
+ for(const img of root.querySelectorAll("img[data-auth-src]")){
+  try{const r=await fetch(img.dataset.authSrc,{headers:{Authorization:"Bearer "+token}});
+   if(r.ok)img.src=URL.createObjectURL(await r.blob())}catch(e){}
+ }
+}
+function depositSettingsHtml(){
+ const d=db.salon?.deposit||{};
+ if(me.role!=="owner")return '<div class="card"><h2>Cọc chống no-show</h2><p class="note">'+
+  (d.enabled?esc(d.policy_text_en):"Tiệm chưa bật cọc online.")+'</p><p class="note">Chỉ chủ tiệm đổi chính sách và cấu hình thanh toán.</p></div>';
+ return '<div class="card"><h2>Cọc chống no-show</h2>'+
+ '<p class="note">Khách thấy chính sách tiếng Anh trước khi xác nhận. Tiền đi qua link/cổng của chính tiệm; hệ thống không giữ tiền khách và không tự ghi đã nhận cọc. Chủ xác nhận đã nhận trong chi tiết lịch, hoặc Stripe tự báo qua webhook.</p>'+
+ '<form id="depositCfg">'+
+ '<label>Bật cọc?<select name="enabled"><option value="1" '+(d.enabled?"selected":"")+'>Đang bật</option><option value="0" '+(!d.enabled?"selected":"")+'>Đang tắt</option></select></label>'+
+ '<label>Kiểu cọc<select name="type"><option value="fixed" '+(d.type!=="percent"?"selected":"")+'>Cố định USD/người</option><option value="percent" '+(d.type==="percent"?"selected":"")+'>% giá dịch vụ + mẫu</option></select></label>'+
+ '<label>Mức cọc (USD hoặc %)<input name="value" type="number" min="0" step="0.01" value="'+(d.value??15)+'"></label>'+
+ '<label>Áp dụng cho<select name="applies">'+
+ [["new_or_long","Khách mới hoặc dịch vụ dài"],["new","Chỉ khách mới"],["long","Chỉ dịch vụ dài"],["all","Tất cả khách online"]]
+ .map(x=>'<option value="'+x[0]+'" '+(d.applies===x[0]?"selected":"")+'>'+x[1]+'</option>').join("")+'</select></label>'+
+ '<label>Dịch vụ dài từ (phút)<input name="long_mins" type="number" min="15" max="240" value="'+(d.long_mins||75)+'"></label>'+
+ '<label>Hủy trước ít nhất (giờ) được hoàn cọc<input name="cancel_hours" type="number" min="0" max="168" value="'+(d.cancel_hours??24)+'"></label>'+
+ '<label>Link thanh toán của tiệm (Square/Stripe Payment Link)<input name="payment_url" placeholder="https://..." value="'+esc(d.payment_url||"")+'"></label>'+
+ '<label>Stripe secret key của tiệm (tùy chọn, để trống nếu giữ nguyên)<input name="stripe_secret_key" type="password" autocomplete="off" placeholder="'+(d.stripe_configured?"Đã cấu hình, nhập mới để thay":"sk_test_... hoặc sk_live_...")+'"></label>'+
+ '<label>Stripe webhook secret (tùy chọn)<input name="stripe_webhook_secret" type="password" autocomplete="off" placeholder="whsec_..."></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu chính sách cọc</button></label></form>'+
+ (d.policy_text_en?'<div class="deposit-note"><b>Khách sẽ thấy:</b><br>'+esc(d.policy_text_en)+'</div>':"")+
+ '<p class="note">Nếu dùng Stripe Checkout: tạo webhook trong Stripe trỏ về <b>'+esc(location.origin+"/api/webhooks/stripe/"+(db.salon?.slug||""))+'</b>, chọn sự kiện checkout.session.completed. Khóa được mã hóa phía máy chủ, không hiển thị lại.</p></div>';
+}
+let editCatalogId="",catalogImageData="";
+const catalogKindName=k=>({service:"Dịch vụ",package:"Gói combo",design:"Mẫu nail"}[k]||k);
+const catalogCatName=k=>({manicure:"Manicure",pedicure:"Pedicure",gel:"Gel",acrylic:"Acrylic",design:"Mẫu",package:"Gói"}[k]||k);
+function catalog(){
+ const items=db.catalog||[];
+ const editing=items.find(x=>x.id===editCatalogId)||null;
+ $("#app").innerHTML='<div class="card"><h2>Trang xem trước cho khách</h2>'+
+ '<p class="note">Khách xem dịch vụ, gói combo và mẫu nail trước khi đặt tại cùng link đặt lịch. Mục đang ẩn không hiện với khách. Ảnh ghi Illustration là ảnh minh họa tự tạo; chủ/lễ tân tải ảnh thật của tiệm để thay.</p>'+
+ '<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn primary" target="_blank" rel="noopener" href="/book/'+esc(db.salon?.slug||"")+'">Mở trang khách xem</a>'+
+ '<button class="btn" onclick="editCatalogId=\'\';catalogImageData=\'\';render()">Thêm mục mới</button></div></div>'+
+ '<div class="card"><h2>'+(editing?"Sửa: "+esc(editing.name):"Thêm dịch vụ / gói / mẫu")+'</h2><form id="catalogForm">'+
+ '<label>Loại<select name="kind" id="catKind" onchange="catalogKindChange()">'+
+ ["service","package","design"].map(k=>'<option value="'+k+'" '+((editing?.kind||"service")===k?"selected":"")+'>'+catalogKindName(k)+'</option>').join("")+'</select></label>'+
+ '<label>Tên hiển thị tiếng Anh<input name="name" required value="'+esc(editing?.name||"")+'" placeholder="Gel manicure / French Almond"></label>'+
+ '<label>Nhóm lọc<select name="category">'+["manicure","pedicure","gel","acrylic","design","package"]
+  .map(k=>'<option value="'+k+'" '+((editing?.category||"manicure")===k?"selected":"")+'>'+catalogCatName(k)+'</option>').join("")+'</select></label>'+
+ '<label>Giá từ / phụ thu mẫu (USD)<input name="price" type="number" min="0" step="0.01" value="'+(editing?.price??0)+'"></label>'+
+ '<label>Thời lượng / thời gian thêm (phút)<input name="duration_mins" type="number" min="0" max="480" value="'+(editing?.duration_mins??60)+'"></label>'+
+ '<label>Thứ tự hiển thị<input name="sort_order" type="number" value="'+(editing?.sort_order??((items.length+1)*10))+'"></label>'+
+ '<label style="grid-column:1/-1">Mô tả ngắn tiếng Anh<textarea name="description" rows="3" placeholder="What the guest gets, finish, care notes...">'+esc(editing?.description||"")+'</textarea></label>'+
+ '<div id="includedBox" style="grid-column:1/-1"><h3>Dịch vụ gồm trong gói (chọn ít nhất 2)</h3>'+
+ db.services.map(svcItem=>'<label class="checkline"><input type="checkbox" name="included" value="'+svcItem.id+'" '+
+  (editing?.included_service_ids?.includes(svcItem.id)?"checked":"")+'> '+esc(svcItem.name)+' · '+money(svcItem.price)+' · '+svcItem.mins+' phút</label>').join("")+'</div>'+
+ '<label>Ảnh minh họa/mẫu (JPG/PNG/WebP, tự nén)<input type="file" accept="image/jpeg,image/png,image/webp" onchange="catalogPhoto(this.files[0])"></label>'+
+ '<div>'+(catalogImageData?'<img src="'+catalogImageData+'" style="width:180px;height:126px;object-fit:cover;border-radius:12px">':
+  editing?.image_url?'<img data-auth-src="'+esc(editing.image_url)+'" style="width:180px;height:126px;object-fit:cover;border-radius:12px">':
+  '<p class="note">Chưa có ảnh. Khách vẫn thấy tên/giá/thời lượng.</p>')+'</div>'+
+ '<label class="checkline"><input type="checkbox" name="visible" '+(!editing||editing.visible?"checked":"")+'> Hiện với khách</label>'+
+ '<label class="checkline"><input type="checkbox" name="featured" '+(editing?.featured?"checked":"")+'> Nổi bật</label>'+
+ '<label class="checkline"><input type="checkbox" name="is_new" '+(editing?.is_new?"checked":"")+'> Mới</label>'+
+ '<label class="checkline"><input type="checkbox" name="seasonal" '+(editing?.seasonal?"checked":"")+'> Theo mùa</label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">'+(editing?"Lưu thay đổi":"Thêm vào trang xem trước")+'</button></label></form>'+
+ '<p class="note">Dịch vụ/gói lưu ở đây đồng bộ tên, giá và thời lượng vào bảng dịch vụ để đặt lịch, checkout và chia turn dùng cùng một số. Mẫu nail cộng phụ thu và thời gian thêm vào lịch khách chọn.</p></div>'+
+ '<div class="card"><h2>Đang có '+items.length+' mục</h2><div class="cataloggrid">'+
+ items.map((x,i)=>'<article class="catalogcard '+(x.visible?"":"hiddenitem")+'">'+
+  (x.image_url?'<img data-auth-src="'+esc(x.image_url)+'" alt="'+esc(x.image_alt)+'">':"")+
+  '<div class="body"><span class="pill '+(x.visible?"green":"red")+'">'+(x.visible?"Đang hiện":"Đang ẩn")+'</span> '+
+  '<span class="pill gold">'+catalogKindName(x.kind)+'</span>'+(x.featured?' <span class="pill pink">Nổi bật</span>':"")+
+  '<h3>'+esc(x.name)+'</h3><p class="note">'+esc(x.description)+'</p>'+
+  '<p><b>'+(x.kind==="design"?"+":"từ ")+money(x.kind==="design"?x.extra_price:x.price)+'</b> · '+(x.kind==="design"?"+":"")+x.duration_mins+' phút · '+catalogCatName(x.category)+'</p>'+
+  '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
+  '<button class="btn small" onclick="editCatalog(\''+x.id+'\')">Sửa</button>'+
+  '<button class="btn small" onclick="toggleCatalog(\''+x.id+'\','+(x.visible?0:1)+')">'+(x.visible?"Ẩn":"Hiện")+'</button>'+
+  '<button class="btn small" onclick="moveCatalog(\''+x.id+'\',-1)" '+(i===0?"disabled":"")+'>↑</button>'+
+  '<button class="btn small" onclick="moveCatalog(\''+x.id+'\',1)" '+(i===items.length-1?"disabled":"")+'>↓</button>'+
+  '<button class="btn small" onclick="delCatalog(\''+x.id+'\')">Xóa</button></div></div></article>').join("")+
+ '</div></div>';
+ catalogKindChange();loadAuthImages();
+ $("#catalogForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  f.price=+f.price;f.duration_mins=+f.duration_mins;f.sort_order=+f.sort_order;
+  f.extra_price=f.price;f.extra_mins=f.duration_mins;
+  f.visible=!!e.target.querySelector('[name=visible]').checked;
+  f.featured=!!e.target.querySelector('[name=featured]').checked;
+  f.is_new=!!e.target.querySelector('[name=is_new]').checked;
+  f.seasonal=!!e.target.querySelector('[name=seasonal]').checked;
+  f.included_service_ids=[...e.target.querySelectorAll('[name=included]:checked')].map(x=>x.value);
+  if(editing?.service_id)f.service_id=editing.service_id;
+  if(catalogImageData)f.image_data_url=catalogImageData;
+  act(async()=>{if(editCatalogId)await api("/api/catalog/"+editCatalogId,{method:"PATCH",body:JSON.stringify(f)});
+   else await api("/api/catalog",{method:"POST",body:JSON.stringify(f)});
+   editCatalogId="";catalogImageData="";tab="catalog"},"Đã lưu trang xem trước.")};
+}
+function catalogKindChange(){const k=$("#catKind")?.value;const box=$("#includedBox");
+ if(box)box.style.display=k==="package"?"block":"none"}
+function editCatalog(id){editCatalogId=id;catalogImageData="";render();window.scrollTo({top:0,behavior:"smooth"})}
+function toggleCatalog(id,visible){act(async()=>{await api("/api/catalog/"+id,{method:"PATCH",body:JSON.stringify({visible:!!visible})});tab="catalog"},
+ visible?"Đã hiện mục này với khách.":"Đã ẩn mục này khỏi trang khách.")}
+function delCatalog(id){const x=(db.catalog||[]).find(i=>i.id===id);
+ if(confirm("Xóa mục xem trước "+(x?.name||"")+"? Lịch đã đặt vẫn giữ tên mẫu/cọc đã ghi."))
+  act(async()=>{await api("/api/catalog/"+id,{method:"DELETE"});tab="catalog"},"Đã xóa mục xem trước.")}
+function moveCatalog(id,dir){const ids=(db.catalog||[]).map(x=>x.id);const i=ids.indexOf(id),j=i+dir;
+ if(j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];
+ act(async()=>{await api("/api/catalog/reorder",{method:"POST",body:JSON.stringify({ids})});tab="catalog"},"Đã đổi thứ tự hiển thị.")}
+async function catalogPhoto(file){if(!file)return;
+ try{catalogImageData=await compressImageFile(file);render()}catch(e){alert(e.message)}}
+async function compressImageFile(file){
+ if(!["image/jpeg","image/png","image/webp"].includes(file.type))throw new Error("Ảnh phải là JPG, PNG hoặc WebP.");
+ const url=URL.createObjectURL(file);
+ try{const img=await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=url});
+  const scale=Math.min(1,1280/Math.max(img.width,img.height));
+  const canvas=document.createElement("canvas");
+  canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
+  canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);
+  return canvas.toDataURL("image/jpeg",0.82);
+ }finally{URL.revokeObjectURL(url)}}
+function showApptDetail(id){
+ const a=db.appointments.find(x=>x.id===id);if(!a)return;
+ const group=a.group_id?db.appointments.filter(x=>x.group_id===a.group_id):[a];
+ const totalDeposit=group.reduce((sum,x)=>sum+(x.deposit_amount||0),0);
+ $("#modalBox").innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:start">'+
+ '<div><h2>Chi tiết lịch '+(group.length>1?"nhóm "+group.length+" người":"hẹn")+'</h2>'+
+ '<p class="note">'+esc(a.when_text)+' · '+pill(a.status)+'</p></div>'+
+ '<button class="btn small" onclick="closeModal()">Đóng</button></div>'+
+ '<table><tr><th>Khách</th><th>Dịch vụ / mẫu</th><th>Thợ</th><th>Giờ</th><th>Cọc</th></tr>'+
+ group.map(x=>'<tr><td><b>'+esc(x.guest_name||x.walkin_name||cust(x.customer_id)?.name||"Khách")+'</b></td>'+
+ '<td>'+esc(svc(x.service_id).name)+(x.design_name?'<br><span class="note">Mẫu '+esc(x.design_name)+' (+'+money(x.design_extra_price)+', +'+x.design_extra_mins+' phút)</span>':"")+'</td>'+
+ '<td>'+esc(tech(x.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(x.when_text)+'</td><td>'+depositText(x)+'</td></tr>').join("")+'</table>'+
+ (a.design_id?'<h3 style="margin-top:18px">Mẫu khách chọn: '+esc(a.design_name)+'</h3>'+
+  '<div class="photo-grid"><img data-auth-src="'+esc(a.design_image_url)+'" alt="'+esc(a.design_name)+'"></div>':"")+
+ '<h3 style="margin-top:18px">Ảnh mẫu khách tải lên ('+(a.photo_count||0)+')</h3>'+
+ (a.photos?.length?'<div class="photo-grid">'+a.photos.map(ph=>'<div><img data-auth-src="'+esc(ph.url)+'" alt="Ảnh mẫu khách gửi">'+
+   (canManage()?'<br><button class="btn small" onclick="deleteApptPhoto(\''+a.id+'\',\''+ph.id+'\')">Xóa ảnh</button>':"")+'</div>').join("")+'</div>'
+  :'<p class="note">Khách chưa tải ảnh mẫu cho lịch này. Ảnh bị xóa tự động khi lịch bị hủy.</p>')+
+ (totalDeposit?'<div class="deposit-note" style="margin-top:18px"><b>Cọc cả nhóm: '+money(totalDeposit)+'</b><br>'+
+  'Chỉ bấm xác nhận khi tiệm đã thật sự nhận tiền qua link/cổng của tiệm hoặc tiền mặt. Hệ thống không tự giữ tiền khách.</div>':"")+
+ '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">'+
+ (canManage()&&a.deposit_status==="pending"?'<button class="btn primary" onclick="depositAct(\''+a.id+'\',\'confirm_paid\')">Xác nhận đã nhận cọc người này</button>':"")+
+ (canManage()&&group.length>1&&group.some(x=>x.deposit_status==="pending")?'<button class="btn primary" onclick="groupDepositAct(\''+a.group_id+'\',\'confirm_paid\')">Xác nhận cọc cả nhóm</button>':"")+
+ (me.role==="owner"&&["paid","refund_pending"].includes(a.deposit_status)?'<button class="btn" onclick="depositAct(\''+a.id+'\',\'refund\')">Ghi đã hoàn cọc</button>':"")+
+ (me.role==="owner"&&["paid","pending"].includes(a.deposit_status)?'<button class="btn" onclick="depositAct(\''+a.id+'\',\'forfeit\')">Ghi mất cọc</button>':"")+
+ (canManage()&&a.deposit_status==="pending"?'<button class="btn" onclick="depositAct(\''+a.id+'\',\'waive\')">Miễn cọc</button>':"")+
+ '<button class="btn" onclick="closeModal();apptStatus(\''+a.id+'\',\'cancelled\')">Hủy lịch người này</button>'+
+ (canManage()&&group.length>1?'<button class="btn" onclick="cancelGroup(\''+a.group_id+'\')">Hủy cả nhóm</button>':"")+
+ '</div>';
+ $("#modal").classList.add("open");loadAuthImages($("#modalBox"));
+}
+function depositAct(id,action){const labels={confirm_paid:"xác nhận đã nhận cọc",refund:"ghi đã hoàn cọc",forfeit:"ghi mất cọc",waive:"miễn cọc"};
+ if(!confirm("Anh/chị chắc muốn "+labels[action]+"? Nhật ký sẽ ghi lại thao tác này."))return;
+ act(async()=>{await api("/api/appointments/"+id+"/deposit",{method:"POST",body:JSON.stringify({action})});closeModal()},
+ "Đã "+labels[action]+".")}
+function groupDepositAct(id,action){if(!confirm("Xác nhận đã nhận cọc của cả nhóm? Chỉ bấm khi tiệm đã thật sự nhận tiền."))return;
+ act(async()=>{await api("/api/booking-groups/"+id+"/deposit",{method:"POST",body:JSON.stringify({action})});closeModal()},
+ "Đã xác nhận cọc cả nhóm.")}
+function cancelGroup(id){if(!confirm("Hủy toàn bộ lịch nhóm? Ảnh mẫu sẽ bị xóa, cọc xử lý theo hạn hủy trong chính sách."))return;
+ act(async()=>{await api("/api/booking-groups/"+id+"/cancel",{method:"POST",body:"{}"});closeModal()},"Đã hủy cả lịch nhóm.")}
+function deleteApptPhoto(apptId,photoId){if(!confirm("Xóa ảnh mẫu này khỏi lịch?"))return;
+ act(async()=>{await api("/api/appointments/"+apptId+"/photos/"+photoId,{method:"DELETE"});closeModal()},"Đã xóa ảnh mẫu.")}
+
+
 // --- v1.0: Tiền bị rò + pilot + wizard cài đặt + QR + review/Twilio + CSV ---
 let pilotDays=14;
 async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò</h2><p class="note">Đang tính từ dữ liệu thật của tiệm…</p></div>';
@@ -1042,6 +1242,11 @@ async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò
  '<div class="card kpi"><b>'+r.empty_chair_hours_week+' ghế-giờ</b><span>Ghế trống T2–T5 giờ thấp điểm, 7 ngày tới</span></div>'+
  '<div class="card kpi"><b>'+r.lapsed_count+' khách</b><span>Lặn quá 45 ngày ('+r.lapsed_optin_count+' nhắn được)</span></div>'+
  '<div class="card kpi"><b>'+money(r.avg_ticket)+'</b><span>Trung bình/hóa đơn ('+r.bills_sample+' hóa đơn mẫu)</span></div></div>'+
+ (r.v22?'<div class="grid">'+
+ '<div class="card kpi"><b>'+r.v22.group_bookings_30d+' lịch nhóm</b><span>Đặt cho 2–6 người trong 30 ngày</span></div>'+
+ '<div class="card kpi"><b>'+money(r.v22.deposit_held_usd)+'</b><span>Cọc đang chờ/đang giữ ('+r.v22.deposit_pending_count+' lịch chờ, '+money(r.v22.deposit_paid_held_usd)+' đã xác nhận)</span></div>'+
+ '<div class="card kpi"><b>'+r.v22.noshow_with_deposit_30d+' no-show có cọc</b><span>'+money(r.v22.noshow_deposit_forfeited_usd)+' cọc mất theo chính sách trong 30 ngày</span></div>'+
+ '<div class="card kpi"><b>'+r.v22.inspiration_photos_unviewed+' ảnh mẫu</b><span>Khách gửi khi đặt lịch, chưa xem</span></div></div>':"")+
  (r.v11?'<div class="grid">'+
  '<div class="card kpi"><b>'+r.v11.missed_call_rescued_7d+' / '+r.v11.missed_call_rescued_30d+'</b><span>Cuộc gọi nhỡ đã cứu 7 ngày / 30 ngày</span></div>'+
  '<div class="card kpi"><b>'+r.v11.waitlist_filled_7d+' / '+r.v11.waitlist_filled_30d+'</b><span>Chỗ hủy đã lấp 7 ngày / 30 ngày</span></div>'+

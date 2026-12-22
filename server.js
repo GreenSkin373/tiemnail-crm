@@ -168,10 +168,23 @@ function json(res, code, obj) {
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
   res.end(JSON.stringify(obj));
 }
-function readBody(req) {
+function readBody(req, limit = 1024 * 1024) {
   return new Promise((resolve) => {
-    let data = ""; req.on("data", c => { data += c; if (data.length > 1024 * 1024) req.destroy(); });
-    req.on("end", () => { try { resolve(JSON.parse(data || "{}")); } catch { resolve({}); } });
+    let data = "", tooLarge = false;
+    req.on("data", c => { data += c; if (data.length > limit) tooLarge = true; });
+    req.on("end", () => {
+      if (tooLarge) return resolve({ __too_large: true });
+      try { resolve(JSON.parse(data || "{}")); } catch { resolve({}); }
+    });
+    req.on("error", () => resolve({}));
+  });
+}
+function readRawBody(req, limit = 1024 * 1024) {
+  return new Promise((resolve) => {
+    const chunks = []; let size = 0, tooLarge = false;
+    req.on("data", c => { size += c.length; if (size > limit) tooLarge = true; else chunks.push(c); });
+    req.on("end", () => resolve(tooLarge ? null : Buffer.concat(chunks)));
+    req.on("error", () => resolve(null));
   });
 }
 function authUser(req) {
@@ -294,11 +307,12 @@ function runReminders(nowMs = Date.now()) {
   let queued = 0;
   for (const a of rows) {
     if (!a.customer_id || !a.sms_opt_in) continue;
+    if (a.group_id && queueMessage) { /* tin xác nhận nhóm đã xếp một lần khi đặt; nhắc hẹn vẫn cho người đặt chính */ }
     const first = String(a.customer_name || "").split(" ")[0];
     const salon = a.salon_name.replace(" (demo)", "");
     const when = fmtWhen(a.starts_at, a.tz);
     const detail = `${a.service_name || "appointment"}${a.tech_name ? " with " + a.tech_name : ""} on ${when}`;
-    if (queueMessage(a.salon_id, a.customer_id, a.customer_name, "confirmation",
+    if (!a.group_id && queueMessage(a.salon_id, a.customer_id, a.customer_name, "confirmation",
       `Hi ${first}, you're booked at ${salon}: ${detail}. Reply C to confirm or R to reschedule. Reply STOP to opt out.`,
       `confirm:${a.id}`)) queued++;
     const msLeft = a.starts_at - nowMs;
@@ -853,7 +867,7 @@ function leakAudit(salonId) {
     lapsed_count: lapsed.length, lapsed_optin_count: lapsedOptIn.length,
     unconfirmed, noshow_30d: noshow30, queued_messages: queued, sms_configured: smsConfigured,
     google_review_url_set: !!(salon.google_review_url || "").trim(),
-    v11: v11Metrics(salonId), marketing: marketingMetrics(salonId),
+    v11: v11Metrics(salonId), marketing: marketingMetrics(salonId), v22: v22Metrics(salonId),
     items,
     total_realistic_month_usd: items.reduce((a, x) => a + (x.key === "empty_chairs" ? x.realistic_usd * 4 : x.realistic_usd), 0),
     note: "Ước tính từ dữ liệu của chính tiệm với giả định ghi ở từng dòng. Đây không phải cam kết doanh số; pilot 14–30 ngày sẽ đo số thật trước/sau." };
@@ -1204,7 +1218,639 @@ function bannerPng(salon, base, opts = {}) {
     chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level: 6 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
-function salonState(salonId, role) {
+// --- v2.2: đặt nhóm, ảnh mẫu nail, cọc chống no-show ---
+addColumn("salons", "deposit_enabled", "deposit_enabled INTEGER NOT NULL DEFAULT 0");
+addColumn("salons", "deposit_type", "deposit_type TEXT NOT NULL DEFAULT 'fixed'");
+addColumn("salons", "deposit_value", "deposit_value REAL NOT NULL DEFAULT 15");
+addColumn("salons", "deposit_applies", "deposit_applies TEXT NOT NULL DEFAULT 'new_or_long'");
+addColumn("salons", "deposit_long_mins", "deposit_long_mins INTEGER NOT NULL DEFAULT 75");
+addColumn("salons", "deposit_cancel_hours", "deposit_cancel_hours INTEGER NOT NULL DEFAULT 24");
+addColumn("salons", "deposit_payment_url", "deposit_payment_url TEXT DEFAULT ''");
+addColumn("salons", "deposit_provider", "deposit_provider TEXT DEFAULT ''");
+addColumn("salons", "stripe_secret_enc", "stripe_secret_enc TEXT DEFAULT ''");
+addColumn("salons", "stripe_webhook_secret_enc", "stripe_webhook_secret_enc TEXT DEFAULT ''");
+addColumn("users", "tech_id", "tech_id TEXT DEFAULT ''");
+addColumn("appointments", "group_id", "group_id TEXT DEFAULT ''");
+addColumn("appointments", "guest_name", "guest_name TEXT DEFAULT ''");
+addColumn("appointments", "deposit_status", "deposit_status TEXT NOT NULL DEFAULT 'not_required'");
+addColumn("appointments", "deposit_amount", "deposit_amount REAL NOT NULL DEFAULT 0");
+addColumn("appointments", "deposit_payment_url", "deposit_payment_url TEXT DEFAULT ''");
+addColumn("appointments", "deposit_provider_ref", "deposit_provider_ref TEXT DEFAULT ''");
+addColumn("appointments", "deposit_paid_at", "deposit_paid_at INTEGER");
+addColumn("appointments", "deposit_refunded_at", "deposit_refunded_at INTEGER");
+addColumn("appointments", "deposit_forfeited_at", "deposit_forfeited_at INTEGER");
+addColumn("appointments", "catalog_item_id", "catalog_item_id TEXT DEFAULT ''");
+addColumn("appointments", "design_id", "design_id TEXT DEFAULT ''");
+addColumn("appointments", "design_name", "design_name TEXT DEFAULT ''");
+addColumn("appointments", "design_extra_price", "design_extra_price REAL NOT NULL DEFAULT 0");
+addColumn("appointments", "design_extra_mins", "design_extra_mins INTEGER NOT NULL DEFAULT 0");
+addColumn("salons", "catalog_seeded", "catalog_seeded INTEGER NOT NULL DEFAULT 0");
+db.exec(`CREATE TABLE IF NOT EXISTS booking_groups(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL,
+  lead_customer_id TEXT DEFAULT '', lead_name TEXT NOT NULL, phone TEXT DEFAULT '',
+  party_size INTEGER NOT NULL DEFAULT 1, mode TEXT NOT NULL DEFAULT 'parallel',
+  starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL,
+  deposit_total REAL NOT NULL DEFAULT 0, deposit_status TEXT NOT NULL DEFAULT 'not_required',
+  deposit_payment_url TEXT DEFAULT '', deposit_provider_ref TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'booked', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS appointment_photos(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL,
+  appointment_id TEXT NOT NULL, group_id TEXT DEFAULT '', mime TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL, data BLOB NOT NULL, consent_at INTEGER NOT NULL,
+  viewed_at INTEGER, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_appt_group ON appointments(salon_id, group_id);
+CREATE INDEX IF NOT EXISTS idx_photos_appt ON appointment_photos(salon_id, appointment_id);
+CREATE INDEX IF NOT EXISTS idx_groups_salon ON booking_groups(salon_id, starts_at);
+CREATE TABLE IF NOT EXISTS catalog_items(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'service', name TEXT NOT NULL, description TEXT DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'manicure', price REAL NOT NULL DEFAULT 0,
+  duration_mins INTEGER NOT NULL DEFAULT 60, extra_price REAL NOT NULL DEFAULT 0,
+  extra_mins INTEGER NOT NULL DEFAULT 0, service_id TEXT DEFAULT '',
+  included_service_ids TEXT NOT NULL DEFAULT '[]', featured INTEGER NOT NULL DEFAULT 0,
+  is_new INTEGER NOT NULL DEFAULT 0, seasonal INTEGER NOT NULL DEFAULT 0,
+  visible INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0,
+  image_mime TEXT DEFAULT '', image_data BLOB, image_alt TEXT DEFAULT '',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_catalog_salon ON catalog_items(salon_id, visible, sort_order);`);
+db.prepare(`UPDATE appointments SET deposit_amount=deposit,deposit_status='pending'
+  WHERE deposit>0 AND deposit_amount=0 AND status IN ('booked','confirmed')`).run();
+const DEPOSIT_APPLIES = ["all", "new", "long", "new_or_long"];
+const money2 = (n) => Math.round((+n || 0) * 100) / 100;
+function depositPolicy(salon) {
+  return {
+    enabled: !!salon.deposit_enabled,
+    type: salon.deposit_type === "percent" ? "percent" : "fixed",
+    value: Math.max(0, +salon.deposit_value || 0),
+    applies: DEPOSIT_APPLIES.includes(salon.deposit_applies) ? salon.deposit_applies : "new_or_long",
+    long_mins: Math.min(240, Math.max(15, Math.round(+salon.deposit_long_mins || 75))),
+    cancel_hours: Math.min(168, Math.max(0, Math.round(+salon.deposit_cancel_hours ?? 24))),
+    payment_url: salon.deposit_payment_url || "",
+    provider: salon.deposit_provider || "",
+    stripe_configured: !!(salon.stripe_secret_enc && decryptSecret(salon.stripe_secret_enc)),
+  };
+}
+function depositPolicyTextEn(salon) {
+  const d = depositPolicy(salon);
+  if (!d.enabled) return "";
+  const amount = d.type === "percent" ? `${d.value}% of the service price` : `$${d.value.toFixed(2)} per guest`;
+  const who = { all: "all online bookings", new: "new guests", long: `services ${d.long_mins}+ minutes`,
+    new_or_long: `new guests and services ${d.long_mins}+ minutes` }[d.applies];
+  return `A deposit of ${amount} is required for ${who}. It goes toward your service total. ` +
+    `Cancel at least ${d.cancel_hours} hour(s) before your appointment for a deposit refund. ` +
+    `Late cancellations and no-shows forfeit the deposit.`;
+}
+function depositForGuest(salon, service, isNewGuest, guest = null) {
+  const d = depositPolicy(salon);
+  if (!d.enabled || d.value <= 0) return 0;
+  const isLong = (guest?.duration_mins || service.mins) >= d.long_mins;
+  const applies = d.applies === "all" || (d.applies === "new" && isNewGuest) ||
+    (d.applies === "long" && isLong) || (d.applies === "new_or_long" && (isNewGuest || isLong));
+  if (!applies) return 0;
+  return money2(d.type === "percent" ? (guest?.total_price ?? service.price) * d.value / 100 : d.value);
+}
+function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
+const PHOTO_MAX_EACH = 1500 * 1024, PHOTO_MAX_TOTAL = 4 * 1024 * 1024;
+function detectPhotoMime(buf) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return "image/png";
+  if (buf.length > 12 && buf.subarray(0,4).toString() === "RIFF" && buf.subarray(8,12).toString() === "WEBP") return "image/webp";
+  return "";
+}
+function validatePhotos(input, consent) {
+  const list = input === undefined || input === null ? [] : input;
+  if (!Array.isArray(list)) throw httpError(400, "Inspiration photos must be a list.");
+  if (list.length > 3) throw httpError(400, "Please upload at most 3 inspiration photos.");
+  if (list.length && !consent)
+    throw httpError(400, "Please confirm you agree to share these photos with the salon.");
+  let total = 0;
+  return list.map((item, i) => {
+    const dataUrl = typeof item === "string" ? item : String(item?.data_url || item?.dataUrl || "");
+    const m = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) throw httpError(400, `Photo ${i + 1} is not a supported JPG, PNG or WebP image.`);
+    const buf = Buffer.from(m[2], "base64");
+    if (!buf.length || buf.length > PHOTO_MAX_EACH)
+      throw httpError(413, `Photo ${i + 1} is too large. Each photo must be under 1.5 MB after compression.`);
+    total += buf.length;
+    if (total > PHOTO_MAX_TOTAL) throw httpError(413, "Inspiration photos are too large in total (max 4 MB).");
+    const mime = detectPhotoMime(buf);
+    if (!mime || mime !== m[1]) throw httpError(400, `Photo ${i + 1} does not look like a real ${m[1]} image.`);
+    return { mime, data: buf, size_bytes: buf.length,
+      guest_index: Number.isInteger(item?.guest_index) ? item.guest_index : 0 };
+  });
+}
+function normalizeGuests(salon, raw) {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 6)
+    throw httpError(400, "A group booking is for 1 to 6 guests.");
+  return raw.map((g, i) => {
+    let catalogItem = null, design = null;
+    if (g?.catalog_item_id) {
+      catalogItem = db.prepare("SELECT * FROM catalog_items WHERE id=? AND salon_id=? AND visible=1")
+        .get(g.catalog_item_id, salon.id);
+      if (!catalogItem || catalogItem.kind === "design")
+        throw httpError(404, `Preview item not found for guest ${i + 1}.`);
+    }
+    const designId = g?.design_id || (g?.catalog_design_id || "");
+    if (designId) {
+      design = db.prepare("SELECT * FROM catalog_items WHERE id=? AND salon_id=? AND visible=1 AND kind='design'")
+        .get(designId, salon.id);
+      if (!design) throw httpError(404, `Nail design not found for guest ${i + 1}.`);
+    }
+    if (!catalogItem && g?.service_id) {
+      catalogItem = db.prepare("SELECT * FROM catalog_items WHERE salon_id=? AND visible=1 AND service_id=? AND kind<>'design'")
+        .get(salon.id, g.service_id) || null;
+    }
+    const serviceId = catalogItem?.service_id || g?.service_id || "";
+    const service = db.prepare("SELECT * FROM services WHERE id=? AND salon_id=?").get(serviceId, salon.id);
+    if (!service) throw httpError(404, `Service not found for guest ${i + 1}.`);
+    const techId = String(g?.tech_id || "");
+    if (techId && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=? AND status<>'off'").get(techId, salon.id))
+      throw httpError(404, `Technician not found for guest ${i + 1}.`);
+    const included = catalogItem ? JSON.parse(catalogItem.included_service_ids || "[]") : [];
+    const extraMins = design ? Math.max(0, Math.round(design.extra_mins || design.duration_mins || 0)) : 0;
+    const extraPrice = design ? money2(design.extra_price || design.price || 0) : 0;
+    return { index: i, name: String(g?.name || "").trim().slice(0, 80) || `Guest ${i + 1}`,
+      service, tech_id: techId, catalog_item_id: catalogItem?.id || "",
+      catalog_name: catalogItem?.name || "", included_service_ids: included,
+      design_id: design?.id || "", design_name: design?.name || "",
+      design_extra_price: extraPrice, design_extra_mins: extraMins,
+      duration_mins: service.mins + extraMins,
+      total_price: money2(service.price + extraPrice) };
+  });
+}
+function groupBusy(salonId) {
+  return db.prepare(`SELECT tech_id,starts_at,ends_at FROM appointments WHERE salon_id=?
+    AND status IN ('booked','confirmed') AND starts_at IS NOT NULL AND tech_id<>''`).all(salonId);
+}
+function techLoadOn(salon, techId, dateStr) {
+  const [y, mo, d] = dateStr.split("-").map(Number);
+  const dayStart = epochFromZoned(salon.timezone, y, mo, d, 0, 0);
+  return db.prepare(`SELECT COUNT(*) c FROM appointments WHERE salon_id=? AND tech_id=?
+    AND status IN ('booked','confirmed') AND starts_at>=? AND starts_at<?`)
+    .get(salon.id, techId, dayStart, dayStart + 86400000).c;
+}
+function guestTechOptions(salon, guest, startsAt, busy, planned) {
+  const endsAt = startsAt + guest.duration_mins * 60000;
+  const o = zonedParts(salon.timezone, startsAt);
+  const dateStr = `${o.year}-${String(o.month).padStart(2,"0")}-${String(o.day).padStart(2,"0")}`;
+  const startMin = o.hour * 60 + o.minute;
+  return db.prepare("SELECT * FROM techs WHERE salon_id=? AND status<>'off' ORDER BY name").all(salon.id)
+    .map(t => ({ ...t, skills: JSON.parse(t.skills) }))
+    .filter(t => (!guest.tech_id || t.id === guest.tech_id) && (t.skills.includes(guest.service.id) || (guest.included_service_ids.length && guest.included_service_ids.every(x => t.skills.includes(x)))))
+    .filter(t => {
+      const shift = techShiftOn(salon.id, t.id, dateStr);
+      if (shift.off || startMin < shift.start_min || startMin + guest.duration_mins > shift.end_min) return false;
+      const clash = (a) => a.tech_id === t.id && a.starts_at < endsAt && a.ends_at > startsAt;
+      return !busy.some(clash) && !planned.some(clash);
+    })
+    .sort((a, b) => techLoadOn(salon, a.id, dateStr) - techLoadOn(salon, b.id, dateStr) || a.name.localeCompare(b.name));
+}
+function planParallelAt(salon, guests, startsAt, busy = groupBusy(salon.id)) {
+  const planned = [];
+  const assign = (i) => {
+    if (i >= guests.length) return true;
+    for (const tech of guestTechOptions(salon, guests[i], startsAt, busy, planned)) {
+      planned.push({ guest_index: i, guest_name: guests[i].name, service_id: guests[i].service.id,
+        service_name: guests[i].service.name, catalog_item_id: guests[i].catalog_item_id, catalog_name: guests[i].catalog_name, design_id: guests[i].design_id, design_name: guests[i].design_name, design_extra_price: guests[i].design_extra_price, design_extra_mins: guests[i].design_extra_mins, total_price: guests[i].total_price, duration_mins: guests[i].duration_mins, tech_id: tech.id, tech_name: tech.name,
+        starts_at: startsAt, ends_at: startsAt + guests[i].duration_mins * 60000,
+        when_text: fmtWhen(startsAt, salon.timezone) });
+      if (assign(i + 1)) return true;
+      planned.pop();
+    }
+    return false;
+  };
+  if (!assign(0)) return null;
+  return { mode: "parallel", starts_at: startsAt,
+    ends_at: Math.max(...planned.map(x => x.ends_at)), assignments: planned };
+}
+function planSequentialAt(salon, guests, startsAt, busy = groupBusy(salon.id)) {
+  const planned = []; let cursor = startsAt;
+  for (let i = 0; i < guests.length; i++) {
+    let found = null;
+    for (let delay = 0; delay <= 120 && !found; delay += 15) {
+      const at = cursor + delay * 60000;
+      const options = guestTechOptions(salon, guests[i], at, busy, planned);
+      if (options.length) found = { at, tech: options[0] };
+    }
+    if (!found) return null;
+    const endsAt = found.at + guests[i].duration_mins * 60000;
+    planned.push({ guest_index: i, guest_name: guests[i].name, service_id: guests[i].service.id,
+      service_name: guests[i].service.name, catalog_item_id: guests[i].catalog_item_id, catalog_name: guests[i].catalog_name, design_id: guests[i].design_id, design_name: guests[i].design_name, design_extra_price: guests[i].design_extra_price, design_extra_mins: guests[i].design_extra_mins, total_price: guests[i].total_price, duration_mins: guests[i].duration_mins, tech_id: found.tech.id, tech_name: found.tech.name,
+      starts_at: found.at, ends_at: endsAt, when_text: fmtWhen(found.at, salon.timezone) });
+    cursor = endsAt;
+  }
+  return { mode: "sequential", starts_at: planned[0].starts_at, ends_at: cursor, assignments: planned };
+}
+function planGroupAt(salon, guests, startsAt, mode) {
+  const busy = groupBusy(salon.id);
+  if (mode === "sequential") return planSequentialAt(salon, guests, startsAt, busy);
+  return planParallelAt(salon, guests, startsAt, busy) || planSequentialAt(salon, guests, startsAt, busy);
+}
+function depositEstimateForGuests(salon, guests, phoneNorm) {
+  const existing = phoneNorm ? customerByPhone(salon.id, phoneNorm) : null;
+  const leadIsNew = !existing || !(existing.visits > 0);
+  const perGuest = guests.map((g, i) => depositForGuest(salon, g.service, i === 0 ? leadIsNew : true, g));
+  return { per_guest: perGuest, total: money2(perGuest.reduce((a, x) => a + x, 0)),
+    policy_text: depositPolicyTextEn(salon), payment_url: depositPolicy(salon).payment_url };
+}
+function groupAvailability(salon, dateStr, guests, phoneNorm = "") {
+  const [y, mo, d] = dateStr.split("-").map(Number);
+  const busy = groupBusy(salon.id);
+  const minStart = Date.now() + (salon.booking_min_hours ?? 1) * 3600000;
+  const options = [];
+  for (let m = 8 * 60; m < 19 * 60; m += 30) {
+    const startsAt = epochFromZoned(salon.timezone, y, mo, d, Math.floor(m / 60), m % 60);
+    if (startsAt < minStart) continue;
+    const plan = planParallelAt(salon, guests, startsAt, busy) || planSequentialAt(salon, guests, startsAt, busy);
+    if (!plan || plan.starts_at !== startsAt) continue;
+    options.push({ ...plan, label: fmtWhen(plan.starts_at, salon.timezone),
+      end_label: fmtWhen(plan.ends_at, salon.timezone),
+      deposit: depositEstimateForGuests(salon, guests, phoneNorm) });
+    if (options.length >= 24) break;
+  }
+  return options;
+}
+function stripeConfig(salonId) {
+  const s = db.prepare("SELECT stripe_secret_enc,stripe_webhook_secret_enc FROM salons WHERE id=?").get(salonId);
+  const secret = s?.stripe_secret_enc ? decryptSecret(s.stripe_secret_enc) : "";
+  const webhookSecret = s?.stripe_webhook_secret_enc ? decryptSecret(s.stripe_webhook_secret_enc) : "";
+  return secret ? { secret, webhookSecret } : null;
+}
+async function createStripeDepositCheckout(salon, group, base) {
+  const cfg = stripeConfig(salon.id);
+  if (!cfg || !(group.deposit_total > 0)) return null;
+  const form = new URLSearchParams();
+  form.set("mode", "payment");
+  form.set("success_url", `${base}/book/${salon.slug}?deposit=paid`);
+  form.set("cancel_url", `${base}/book/${salon.slug}?deposit=cancelled`);
+  form.set("line_items[0][quantity]", "1");
+  form.set("line_items[0][price_data][currency]", "usd");
+  form.set("line_items[0][price_data][unit_amount]", String(Math.round(group.deposit_total * 100)));
+  form.set("line_items[0][price_data][product_data][name]",
+    `Appointment deposit at ${salonCleanName(salon)} (${group.party_size} guest${group.party_size > 1 ? "s" : ""})`);
+  form.set("metadata[salon_id]", salon.id);
+  form.set("metadata[group_id]", group.id);
+  form.set("payment_intent_data[metadata][salon_id]", salon.id);
+  form.set("payment_intent_data[metadata][group_id]", group.id);
+  const apiBase = (process.env.STRIPE_API_BASE || "https://api.stripe.com").replace(/\/$/, "");
+  const r = await fetch(apiBase + "/v1/checkout/sessions", { method: "POST",
+    headers: { Authorization: "Bearer " + cfg.secret, "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString() });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.url) throw new Error("Stripe Checkout could not be created.");
+  return { url: data.url, ref: data.id || "" };
+}
+function stripeSignatureValid(raw, header, secret) {
+  if (!raw || !header || !secret) return false;
+  const parts = Object.fromEntries(String(header).split(",").map(x => x.split("=").map(y => y.trim())));
+  if (!parts.t || !parts.v1) return false;
+  if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false;
+  const expected = crypto.createHmac("sha256", secret).update(`${parts.t}.${raw.toString("utf8")}`).digest("hex");
+  const a = Buffer.from(expected), b = Buffer.from(parts.v1);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function markDepositPaid(salonId, groupId, ref = "") {
+  const group = db.prepare("SELECT * FROM booking_groups WHERE id=? AND salon_id=?").get(groupId, salonId);
+  if (!group) return false;
+  const paidAt = Date.now();
+  db.prepare(`UPDATE booking_groups SET deposit_status='paid',deposit_provider_ref=COALESCE(NULLIF(?,''),deposit_provider_ref)
+    WHERE id=?`).run(ref, groupId);
+  db.prepare(`UPDATE appointments SET deposit_status='paid',deposit_paid_at=?,
+    deposit_provider_ref=COALESCE(NULLIF(?,''),deposit_provider_ref)
+    WHERE salon_id=? AND group_id=? AND deposit_status='pending'`).run(paidAt, ref, salonId, groupId);
+  systemAudit(salonId, "Cọc đã thanh toán", `${group.lead_name} · $${group.deposit_total} · nhóm ${group.party_size} khách`);
+  return true;
+}
+function deleteAppointmentPhotos(salonId, appointmentId) {
+  return db.prepare("DELETE FROM appointment_photos WHERE salon_id=? AND appointment_id=?")
+    .run(salonId, appointmentId).changes;
+}
+function applyDepositOnStatus(appt, newStatus) {
+  if (!appt || appt.status === newStatus) return appt?.deposit_status || "not_required";
+  const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(appt.salon_id);
+  const cancelHours = depositPolicy(salon).cancel_hours;
+  let next = appt.deposit_status || "not_required";
+  if (newStatus === "cancelled") {
+    const early = !appt.starts_at || appt.starts_at - Date.now() >= cancelHours * 3600000;
+    if (appt.deposit_status === "paid") next = early ? "refund_pending" : "forfeited";
+    else if (appt.deposit_status === "pending") next = early ? "not_required" : "unpaid_late_cancel";
+    deleteAppointmentPhotos(appt.salon_id, appt.id); // chính sách: hủy lịch là xóa ảnh mẫu
+  } else if (newStatus === "noshow") {
+    if (appt.deposit_status === "paid") next = "forfeited";
+    else if (appt.deposit_status === "pending") next = "unpaid_noshow";
+  }
+  if (next !== appt.deposit_status) {
+    db.prepare(`UPDATE appointments SET deposit_status=?,
+      deposit_forfeited_at=CASE WHEN ?='forfeited' THEN ? ELSE deposit_forfeited_at END WHERE id=?`)
+      .run(next, next, Date.now(), appt.id);
+    if (appt.group_id) {
+      const rows = db.prepare("SELECT deposit_status,deposit_amount FROM appointments WHERE salon_id=? AND group_id=?")
+        .all(appt.salon_id, appt.group_id);
+      const statuses = [...new Set(rows.map(r => r.deposit_status))];
+      db.prepare("UPDATE booking_groups SET deposit_status=? WHERE id=?")
+        .run(statuses.length === 1 ? statuses[0] : "mixed", appt.group_id);
+    }
+  }
+  return next;
+}
+function v22Metrics(salonId) {
+  const since30 = Date.now() - 30 * 86400000;
+  const groups = db.prepare(`SELECT COUNT(*) c FROM booking_groups WHERE salon_id=?
+    AND party_size>1 AND starts_at>=?`).get(salonId, since30).c;
+  const held = db.prepare(`SELECT COALESCE(SUM(deposit_amount),0) s FROM appointments
+    WHERE salon_id=? AND deposit_status IN ('pending','paid','refund_pending')
+    AND status IN ('booked','confirmed')`).get(salonId).s;
+  const pending = db.prepare(`SELECT COUNT(*) c,COALESCE(SUM(deposit_amount),0) s FROM appointments
+    WHERE salon_id=? AND deposit_status='pending' AND status IN ('booked','confirmed')`).get(salonId);
+  const paidHeld = db.prepare(`SELECT COALESCE(SUM(deposit_amount),0) s FROM appointments
+    WHERE salon_id=? AND deposit_status='paid' AND status IN ('booked','confirmed')`).get(salonId).s;
+  const noshowDeposit = db.prepare(`SELECT COUNT(*) c,COALESCE(SUM(deposit_amount),0) s FROM appointments
+    WHERE salon_id=? AND status='noshow' AND deposit_status='forfeited' AND starts_at>=?`).get(salonId, since30);
+  const photos = db.prepare(`SELECT COUNT(*) c,SUM(CASE WHEN viewed_at IS NULL THEN 1 ELSE 0 END) unviewed
+    FROM appointment_photos WHERE salon_id=?`).get(salonId);
+  return { group_bookings_30d: groups, deposit_held_usd: money2(held),
+    deposit_pending_count: pending.c, deposit_pending_usd: money2(pending.s),
+    deposit_paid_held_usd: money2(paidHeld),
+    noshow_with_deposit_30d: noshowDeposit.c, noshow_deposit_forfeited_usd: money2(noshowDeposit.s),
+    inspiration_photos: photos.c, inspiration_photos_unviewed: photos.unviewed || 0 };
+}
+
+// --- v2.2 preview: dịch vụ, gói combo, mẫu nail ---
+const CATALOG_KINDS = ["service", "package", "design"];
+const CATALOG_CATEGORIES = ["manicure", "pedicure", "gel", "acrylic", "design", "package"];
+const xmlEscText = (x) => String(x ?? "").replace(/[<>&"]/g, c => ({ "<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;" }[c]));
+function catalogArtSvg(name, c1, c2, accent) {
+  const nails = [0,1,2,3,4].map(i => {
+    const x = 150 + i * 95, h = [250,330,380,330,250][i], y = 430 - h;
+    return `<g><rect x="${x}" y="${y}" width="68" height="${h}" rx="34" fill="${i % 2 ? c2 : c1}" stroke="#fff" stroke-width="5"/>
+      <path d="M${x+10} ${y+70} Q${x+34} ${y+28} ${x+58} ${y+70}" fill="none" stroke="${accent}" stroke-width="9" stroke-linecap="round"/>
+      <circle cx="${x+34}" cy="${y+118}" r="9" fill="${accent}"/></g>`;
+  }).join("");
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="560" viewBox="0 0 800 560">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff8f1"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>
+  <rect width="800" height="560" fill="url(#g)"/><circle cx="660" cy="105" r="120" fill="${accent}" opacity=".18"/>
+  <circle cx="105" cy="470" r="150" fill="${c1}" opacity=".16"/>${nails}
+  <rect x="0" y="468" width="800" height="92" fill="#2b1420" opacity=".88"/>
+  <text x="40" y="525" font-family="Arial,sans-serif" font-size="34" font-weight="700" fill="#fff">${xmlEscText(name)}</text>
+  <text x="585" y="525" font-family="Arial,sans-serif" font-size="20" fill="#ffd9e6">Illustration</text></svg>`);
+}
+function catalogPublicItem(salon, row) {
+  return { id: row.id, kind: row.kind, name: row.name, description: row.description,
+    category: row.category, price: row.price, duration_mins: row.duration_mins,
+    extra_price: row.extra_price, extra_mins: row.extra_mins, service_id: row.service_id,
+    included_service_ids: JSON.parse(row.included_service_ids || "[]"),
+    included_services: JSON.parse(row.included_service_ids || "[]").map(sid => {
+      const svc = db.prepare("SELECT id,name,price,mins FROM services WHERE id=? AND salon_id=?").get(sid, salon.id);
+      return svc || null;
+    }).filter(Boolean),
+    featured: !!row.featured, is_new: !!row.is_new, seasonal: !!row.seasonal,
+    sort_order: row.sort_order, image_alt: row.image_alt || row.name,
+    image_url: row.image_data ? `/api/public/${encodeURIComponent(salon.slug)}/catalog/${row.id}/image` : "" };
+}
+function catalogOwnerItem(row) {
+  return { id: row.id, kind: row.kind, name: row.name, description: row.description,
+    category: row.category, price: row.price, duration_mins: row.duration_mins,
+    extra_price: row.extra_price, extra_mins: row.extra_mins, service_id: row.service_id,
+    included_service_ids: JSON.parse(row.included_service_ids || "[]"),
+    featured: !!row.featured, is_new: !!row.is_new, seasonal: !!row.seasonal,
+    visible: !!row.visible, sort_order: row.sort_order, image_alt: row.image_alt || row.name,
+    image_url: row.image_data ? `/api/catalog/${row.id}/image` : "" };
+}
+function ensureCatalog(salon) {
+  if (!salon || salon.catalog_seeded) return;
+  const services = db.prepare("SELECT * FROM services WHERE salon_id=? ORDER BY price DESC").all(salon.id);
+  if (!services.length) return;
+  const byName = Object.fromEntries(services.map(x => [x.name, x]));
+  const ins = db.prepare(`INSERT INTO catalog_items(id,salon_id,kind,name,description,category,price,
+    duration_mins,extra_price,extra_mins,service_id,included_service_ids,featured,is_new,seasonal,
+    visible,sort_order,image_mime,image_data,image_alt,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const add = (kind, name, description, category, price, mins, extraPrice, extraMins, serviceId,
+    included, flags, sort, colors) => ins.run(id("cat_"), salon.id, kind, name, description, category,
+    price, mins, extraPrice, extraMins, serviceId || "", JSON.stringify(included || []),
+    flags.featured ? 1 : 0, flags.is_new ? 1 : 0, flags.seasonal ? 1 : 0, 1, sort,
+    "image/svg+xml", catalogArtSvg(name, ...colors), `${name} illustration`, now(), now());
+  const isDemo = salon.slug === "lotus-nail-spa";
+  if (isDemo) {
+    const meta = {
+      "Gel manicure": ["gel", "Glossy gel color with shaping, cuticle care and a clean finish.", ["#e88cae","#f7c8d8","#8e2f52"], { featured:1 }],
+      "Acrylic fill": ["acrylic", "Refresh grown-out acrylics and rebalance the shape.", ["#d9a7c7","#f3d7e8","#7c3aed"], {}],
+      "Acrylic full set": ["acrylic", "A fresh full set shaped to your length and style.", ["#c08497","#f2d5d8","#8e2f52"], { featured:1 }],
+      "Deluxe pedicure": ["pedicure", "Soak, scrub, massage and polish for tired feet.", ["#7fb5a8","#cde8df","#276749"], { featured:1 }],
+      "Classic manicure": ["manicure", "Shape, cuticle care, massage and classic polish.", ["#e7b7a2","#f8dfd2","#9c4221"], {}],
+      "Nail art add-on": ["design", "Hand-painted accents added to your manicure or set.", ["#f6c453","#fde68a","#b7791f"], { is_new:1 }],
+    };
+    let sort = 10;
+    for (const svc of services) {
+      const m = meta[svc.name] || ["manicure", "Ask us about this service when you arrive.", ["#e88cae","#f7c8d8","#8e2f52"], {}];
+      add("service", svc.name, m[1], m[0], svc.price, svc.mins, 0, 0, svc.id, [], m[3], sort, m[2]);
+      sort += 10;
+    }
+    const packageDefs = [
+      ["Gel Mani + Deluxe Pedi", "Our most-loved reset: gel manicure plus deluxe pedicure in one visit.", 96, 105,
+        ["Gel manicure", "Deluxe pedicure"], { featured:1 }, ["#d96c85","#f7c8d8","#7f1d3a"]],
+      ["Full Set + Art Day", "Acrylic full set with hand-painted art accents.", 98, 110,
+        ["Acrylic full set", "Nail art add-on"], { seasonal:1 }, ["#9b7ede","#ddd6fe","#5b21b6"]],
+    ];
+    for (const [name, desc, price, mins, includedNames, flags, colors] of packageDefs) {
+      let svc = byName[name];
+      if (!svc) {
+        const sid = id("svc_");
+        db.prepare("INSERT INTO services(id,salon_id,name,price,mins,cycle_days) VALUES(?,?,?,?,?,28)")
+          .run(sid, salon.id, name, price, mins);
+        svc = { id: sid, name, price, mins };
+      }
+      add("package", name, desc, "package", price, mins, 0, 0, svc.id,
+        includedNames.map(n => byName[n]?.id).filter(Boolean), flags, sort, colors);
+      sort += 10;
+    }
+    const designs = [
+      ["French Almond", "Clean white tips on a soft almond shape.", 15, 20, { featured:1 }, ["#f8e7dc","#fff7ed","#b76e79"]],
+      ["Chrome Aura", "Soft aura color with a pearly chrome finish.", 18, 25, { is_new:1 }, ["#c4b5fd","#fbcfe8","#7c3aed"]],
+      ["Holiday Sparkle", "Seasonal glitter and tiny hand-painted details.", 16, 20, { seasonal:1 }, ["#b91c1c","#fecaca","#166534"]],
+      ["Minimal Dot Art", "Simple dots and lines for an everyday polished look.", 10, 15, {}, ["#f9a8d4","#fce7f3","#831843"]],
+    ];
+    for (const [name, desc, extra, mins, flags, colors] of designs) {
+      add("design", name, desc, "design", extra, mins, extra, mins, "", [], flags, sort, colors);
+      sort += 10;
+    }
+  } else {
+    services.forEach((svc, i) => add("service", svc.name,
+      "Preview this service, then book online in under a minute.",
+      /pedi/i.test(svc.name) ? "pedicure" : /acrylic/i.test(svc.name) ? "acrylic" : /gel/i.test(svc.name) ? "gel" : "manicure",
+      svc.price, svc.mins, 0, 0, svc.id, [], i === 0 ? { featured:1 } : {}, (i + 1) * 10,
+      ["#e88cae","#f7c8d8","#8e2f52"]));
+  }
+  db.prepare("UPDATE salons SET catalog_seeded=1 WHERE id=?").run(salon.id);
+  salon.catalog_seeded = 1;
+}
+function validateCatalogInput(salon, b, existing = null) {
+  const kind = CATALOG_KINDS.includes(b.kind) ? b.kind : (existing?.kind || "service");
+  const name = String(b.name ?? existing?.name ?? "").trim().slice(0, 100);
+  if (!name) throw httpError(400, "Cần tên dịch vụ/gói/mẫu.");
+  const category = CATALOG_CATEGORIES.includes(b.category) ? b.category
+    : kind === "package" ? "package" : kind === "design" ? "design" : (existing?.category || "manicure");
+  const price = money2(b.price ?? existing?.price ?? 0);
+  const duration = Math.round(+(b.duration_mins ?? existing?.duration_mins ?? 60));
+  if (!(price >= 0 && price <= 10000)) throw httpError(400, "Giá không hợp lệ.");
+  if (!(duration >= 5 && duration <= 480)) throw httpError(400, "Thời lượng cần từ 5 đến 480 phút.");
+  let included = Array.isArray(b.included_service_ids) ? b.included_service_ids
+    : JSON.parse(existing?.included_service_ids || "[]");
+  included = [...new Set(included.map(String))].filter(sid =>
+    db.prepare("SELECT id FROM services WHERE id=? AND salon_id=?").get(sid, salon.id));
+  if (kind === "package" && included.length < 2)
+    throw httpError(400, "Gói combo cần chọn ít nhất 2 dịch vụ gồm trong gói.");
+  let serviceId = kind === "design" ? "" : String(b.service_id ?? existing?.service_id ?? "");
+  if (kind === "service" && serviceId &&
+      !db.prepare("SELECT id FROM services WHERE id=? AND salon_id=?").get(serviceId, salon.id))
+    throw httpError(404, "Không thấy dịch vụ liên kết trong tiệm này.");
+  const extraPrice = kind === "design" ? money2(b.extra_price ?? b.price ?? existing?.extra_price ?? price) : 0;
+  const extraMins = kind === "design" ? Math.round(+(b.extra_mins ?? b.duration_mins ?? existing?.extra_mins ?? duration)) : 0;
+  if (kind === "design" && (!(extraPrice >= 0 && extraPrice <= 1000) || !(extraMins >= 0 && extraMins <= 180)))
+    throw httpError(400, "Giá phụ thu/thời gian thêm của mẫu không hợp lệ.");
+  let image = null;
+  if (b.image_data_url) {
+    const photos = validatePhotos([{ data_url: b.image_data_url }], true);
+    image = photos[0];
+  }
+  return { kind, name, description: String(b.description ?? existing?.description ?? "").trim().slice(0, 500),
+    category, price: kind === "design" ? extraPrice : price,
+    duration_mins: kind === "design" ? extraMins : duration,
+    extra_price: extraPrice, extra_mins: extraMins, service_id: serviceId,
+    included_service_ids: kind === "package" ? included : [],
+    featured: b.featured !== undefined ? !!b.featured : !!existing?.featured,
+    is_new: b.is_new !== undefined ? !!b.is_new : !!existing?.is_new,
+    seasonal: b.seasonal !== undefined ? !!b.seasonal : !!existing?.seasonal,
+    visible: b.visible !== undefined ? !!b.visible : existing ? !!existing.visible : true,
+    sort_order: Math.round(+(b.sort_order ?? existing?.sort_order ?? 0)) || 0,
+    image_alt: String(b.image_alt ?? existing?.image_alt ?? name).trim().slice(0, 160), image };
+}
+function syncCatalogService(salon, item) {
+  if (item.kind === "design") return "";
+  let serviceId = item.service_id;
+  if (serviceId) {
+    db.prepare("UPDATE services SET name=?,price=?,mins=? WHERE id=? AND salon_id=?")
+      .run(item.name, item.price, item.duration_mins, serviceId, salon.id);
+  } else {
+    serviceId = id("svc_");
+    db.prepare("INSERT INTO services(id,salon_id,name,price,mins,cycle_days) VALUES(?,?,?,?,?,28)")
+      .run(serviceId, salon.id, item.name, item.price, item.duration_mins);
+  }
+  return serviceId;
+}
+
+
+async function createOnlineBooking(salon, b, req) {
+  const name = String(b.name || "").trim();
+  const phoneNorm = normPhone(b.phone);
+  if (!name) throw httpError(400, "Please enter your name.");
+  if (phoneNorm.length < 7) throw httpError(400, "Please enter a valid phone number.");
+  const rawGuests = Array.isArray(b.guests) && b.guests.length ? b.guests
+    : [{ name, service_id: b.service_id, tech_id: b.tech_id || "" }];
+  const guests = normalizeGuests(salon, rawGuests);
+  if (!guests[0].name || guests[0].name.startsWith("Guest")) guests[0].name = name;
+  const startsAt = typeof b.starts_at === "number" ? b.starts_at : Date.parse(b.starts_at || "");
+  if (!Number.isFinite(startsAt)) throw httpError(400, "Please pick a time.");
+  if (startsAt < Date.now() + salon.booking_min_hours * 3600000)
+    throw httpError(400, `Please book at least ${salon.booking_min_hours} hour(s) ahead, or call the salon.`);
+  if (startsAt > Date.now() + salon.booking_max_days * 86400000)
+    throw httpError(400, `Please book within ${salon.booking_max_days} days.`);
+  const photos = validatePhotos(b.photos, b.photo_consent);
+  const mode = b.mode === "sequential" ? "sequential" : "parallel";
+  const estimate = depositEstimateForGuests(salon, guests, phoneNorm);
+  let result, groupRow;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const plan = planGroupAt(salon, guests, startsAt, mode);
+    if (!plan || plan.starts_at !== startsAt)
+      throw httpError(409, "That time was just taken or cannot fit your whole party. Please pick another time.");
+    let customer = customerByPhone(salon.id, phoneNorm);
+    if (!customer) {
+      const cid = id("cus_");
+      db.prepare(`INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note)
+        VALUES(?,?,?,?,?,0,0,0,?,?)`).run(cid, salon.id, name, String(b.phone).trim(),
+        plan.assignments[0].tech_id, b.sms_opt_in ? 1 : 0, "Đặt lịch online");
+      customer = { id: cid, name, sms_opt_in: b.sms_opt_in ? 1 : 0 };
+    } else if (b.sms_opt_in && !customer.sms_opt_in) {
+      db.prepare("UPDATE customers SET sms_opt_in=1 WHERE id=?").run(customer.id);
+      customer.sms_opt_in = 1;
+    }
+    const groupId = id("grp_");
+    const depositStatus = estimate.total > 0 ? "pending" : "not_required";
+    const paymentUrl = estimate.total > 0 ? depositPolicy(salon).payment_url : "";
+    db.prepare(`INSERT INTO booking_groups(id,salon_id,lead_customer_id,lead_name,phone,party_size,mode,
+      starts_at,ends_at,deposit_total,deposit_status,deposit_payment_url,status,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?, 'booked',?)`).run(groupId, salon.id, customer.id, name,
+      String(b.phone).trim(), guests.length, plan.mode, plan.starts_at, plan.ends_at,
+      estimate.total, depositStatus, paymentUrl, now());
+    const appointmentIds = [];
+    plan.assignments.forEach((a, i) => {
+      const aid = id("appt_"); appointmentIds.push(aid);
+      const amount = estimate.per_guest[i] || 0;
+      db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,guest_name,group_id,
+        service_id,tech_id,when_text,starts_at,ends_at,status,deposit,deposit_amount,deposit_status,
+        deposit_payment_url,created_at,source,catalog_item_id,design_id,design_name,design_extra_price,design_extra_mins)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,'booked',?,?,?,?,?,'online',?,?,?,?,?)`).run(aid, salon.id,
+        i === 0 ? customer.id : "", i === 0 ? "" : a.guest_name, a.guest_name, groupId,
+        a.service_id, a.tech_id, a.when_text, a.starts_at, a.ends_at, amount, amount,
+        amount > 0 ? "pending" : "not_required", amount > 0 ? paymentUrl : "", now(),
+        a.catalog_item_id || "", a.design_id || "", a.design_name || "",
+        a.design_extra_price || 0, a.design_extra_mins || 0);
+    });
+    for (const photo of photos) {
+      const idx = Math.min(Math.max(photo.guest_index || 0, 0), appointmentIds.length - 1);
+      db.prepare(`INSERT INTO appointment_photos(id,salon_id,appointment_id,group_id,mime,size_bytes,data,consent_at,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`).run(id("photo_"), salon.id, appointmentIds[idx], groupId,
+        photo.mime, photo.size_bytes, photo.data, Date.now(), now());
+    }
+    const detail = plan.assignments.map(a => `${a.guest_name}: ${a.service_name}${a.design_name ? " + " + a.design_name : ""} with ${a.tech_name} ${a.when_text}`).join(" · ");
+    db.prepare("INSERT INTO audit_log(id,salon_id,user_id,actor_name,action,detail,created_at) VALUES(?,?,'',?,?,?,?)")
+      .run(id("aud_"), salon.id, "Đặt lịch online",
+        guests.length > 1 ? "Khách đặt lịch nhóm online" : "Khách đặt lịch online",
+        `${name} · ${detail}${estimate.total ? ` · cọc chờ $${estimate.total}` : ""}${photos.length ? ` · ${photos.length} ảnh mẫu` : ""}`, now());
+    if (b.sms_opt_in && customer.sms_opt_in && !isOptedOut(salon.id, phoneNorm)) {
+      const salonName = salonCleanName(salon);
+      const lines = plan.assignments.map(a => `${a.guest_name}: ${a.service_name}${a.design_name ? " + " + a.design_name : ""} with ${a.tech_name}, ${a.when_text}`).join("; ");
+      queueMessage(salon.id, customer.id, name, guests.length > 1 ? "group_confirmation" : "confirmation",
+        `Hi ${name.split(" ")[0]}, you're booked at ${salonName}. ${lines}.` +
+        (estimate.total ? ` Deposit due: $${estimate.total.toFixed(2)}.` : "") +
+        ` Reply STOP to opt out.`, `group-confirm:${groupId}`);
+    }
+    db.exec("COMMIT");
+    groupRow = { id: groupId, party_size: guests.length, deposit_total: estimate.total,
+      deposit_status: depositStatus, deposit_payment_url: paymentUrl };
+    result = { ok: true, group_id: groupId, party_size: guests.length, mode: plan.mode,
+      salon_name: salonCleanName(salon), starts_at: plan.starts_at, ends_at: plan.ends_at,
+      when_text: fmtWhen(plan.starts_at, salon.timezone),
+      service_name: plan.assignments[0].service_name, tech_name: plan.assignments[0].tech_name,
+      appointments: plan.assignments.map((a, i) => ({ id: appointmentIds[i], ...a,
+        deposit_amount: estimate.per_guest[i] || 0 })),
+      photos_saved: photos.length,
+      deposit: { total: estimate.total, per_guest: estimate.per_guest, status: depositStatus,
+        policy_text: estimate.policy_text, payment_url: paymentUrl,
+        note: estimate.total > 0
+          ? (paymentUrl ? "Please complete the deposit using the salon's payment link. The salon will confirm receipt in the system."
+            : "The salon will contact you about the deposit. It is not marked paid until the salon confirms receipt.")
+          : "No deposit required for this booking." } };
+  } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+  if (groupRow.deposit_total > 0 && stripeConfig(salon.id)) {
+    try {
+      const checkout = await createStripeDepositCheckout(salon, groupRow, requestBase(req));
+      if (checkout) {
+        db.prepare("UPDATE booking_groups SET deposit_payment_url=?,deposit_provider_ref=? WHERE id=?")
+          .run(checkout.url, checkout.ref, groupRow.id);
+        db.prepare("UPDATE appointments SET deposit_payment_url=?,deposit_provider_ref=? WHERE group_id=? AND deposit_amount>0")
+          .run(checkout.url, checkout.ref, groupRow.id);
+        result.deposit.payment_url = checkout.url;
+        result.deposit.note = "Please complete the deposit securely with Stripe. It is marked paid only after Stripe confirms payment.";
+      }
+    } catch (e) {
+      result.deposit.payment_error = "Online deposit checkout is temporarily unavailable; the salon will contact you. Your appointment is saved and the deposit is not marked paid.";
+    }
+  }
+  runReminders();
+  return result;
+}
+
+
+function salonState(salonId, role, userId = "") {
   const todayStr = ensureTurnDay(salonId);
   const q = (sql) => db.prepare(sql).all(salonId);
   const services = q("SELECT * FROM services WHERE salon_id=? ORDER BY price DESC");
@@ -1228,15 +1874,30 @@ function salonState(salonId, role) {
     const commission = sales * t.split_pct / 100;
     return { tech_id: t.id, name: t.name, split_pct: t.split_pct, bills: mine.length, sales, tip, commission, pay: commission + tip };
   });
-  const salonFull = db.prepare("SELECT name,slug,online_enabled,booking_min_hours,booking_max_days,timezone,google_review_url,pilot_started_at,setup_done FROM salons WHERE id=?").get(salonId);
+  const salonFull = db.prepare("SELECT * FROM salons WHERE id=?").get(salonId);
+  ensureCatalog(salonFull);
+  const meRow = userId ? db.prepare("SELECT tech_id FROM users WHERE id=?").get(userId) : null;
+  const myTechId = meRow?.tech_id || "";
+  const photoRows = q("SELECT id,appointment_id,mime,size_bytes,viewed_at,created_at FROM appointment_photos WHERE salon_id=? ORDER BY created_at");
+  const groupSizes = Object.fromEntries(q("SELECT id,party_size FROM booking_groups WHERE salon_id=?").map(g => [g.id, g.party_size]));
+  for (const a of appointments) {
+    a.group_size = a.group_id ? (groupSizes[a.group_id] || 1) : 1;
+    a.photos = (role === "tech" && a.tech_id !== myTechId) ? [] :
+      photoRows.filter(x => x.appointment_id === a.id)
+        .map(x => ({ ...x, url: `/api/appointments/${a.id}/photos/${x.id}` }));
+    a.photo_count = a.photos.length;
+    a.design_image_url = a.design_id ? `/api/catalog/${a.design_id}/image` : "";
+  }
+  const catalog = q("SELECT * FROM catalog_items WHERE salon_id=? ORDER BY sort_order,name").map(catalogOwnerItem);
   const schedules = q("SELECT tech_id,weekday,start_min,end_min FROM tech_schedules WHERE salon_id=? ORDER BY weekday");
   const daysOff = q("SELECT tech_id,date_str FROM tech_days_off WHERE salon_id=? ORDER BY date_str");
-  const state = { services, techs, customers, appointments, queue, tickets, messages, schedules, days_off: daysOff,
+  const state = { services, techs, customers, appointments, queue, tickets, messages, schedules, days_off: daysOff, catalog,
     salon: { name: salonFull?.name || "", slug: salonFull?.slug || "", online_enabled: salonFull?.online_enabled ?? 1,
       google_review_url: salonFull?.google_review_url || "", pilot_started_at: salonFull?.pilot_started_at || null,
       setup_done: salonFull?.setup_done ?? 0,
       booking_min_hours: salonFull?.booking_min_hours ?? 1, booking_max_days: salonFull?.booking_max_days ?? 30,
-      timezone: salonFull?.timezone || "America/Chicago" },
+      timezone: salonFull?.timezone || "America/Chicago",
+      deposit: salonFull ? { ...depositPolicy(salonFull), policy_text_en: depositPolicyTextEn(salonFull) } : null },
     dashboard: {
       revenue: todayTickets.reduce((a, k) => a + k.amount, 0),
       tips: todayTickets.reduce((a, k) => a + k.tip, 0),
@@ -1301,6 +1962,11 @@ function salonState(salonId, role) {
   if (v11.missed_call_rescued_7d) alerts.push({ level:"green", tab:"inbox",
     text: "Đã cứu " + v11.missed_call_rescued_7d + " cuộc gọi nhỡ trong 7 ngày qua" });
   const mkt = marketingMetrics(salonId);
+  const v22 = v22Metrics(salonId);
+  if (v22.deposit_pending_count) alerts.push({ level:"gold", tab:"appointments",
+    text: v22.deposit_pending_count + " lịch đang chờ cọc ($" + v22.deposit_pending_usd + ") — kiểm tra đã nhận tiền chưa" });
+  if (v22.inspiration_photos_unviewed) alerts.push({ level:"green", tab:"appointments",
+    text: v22.inspiration_photos_unviewed + " ảnh mẫu nail khách gửi chưa xem" });
   if (mkt.reviews_bad_unanswered) alerts.push({ level:"red", tab:"marketing",
     text: mkt.reviews_bad_unanswered + " review xấu 1–2 sao chưa trả lời — xử lý sớm, mời khách liên hệ riêng" });
   if (mkt.posts_pending) alerts.push({ level:"gold", tab:"marketing",
@@ -1319,7 +1985,7 @@ function salonState(salonId, role) {
     lapsed: state.dashboard.lapsed, queued_messages: queuedMsgs, online_today: onlineToday,
     free_techs: freeTechs, rebook_due: rebookDue, alerts,
     popular_service_ids: popularServiceIds,
-    payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets), v11, marketing: mkt,
+    payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets), v11, marketing: mkt, v22,
     sample_note: liveTickets.length < 10 ? "Dữ liệu còn ít ("+liveTickets.length+" hóa đơn) — số so sánh chỉ để tham khảo." : "",
   };
   if (role === "tech") { delete state.owner_home; } else state.payroll = payroll; // thợ không xem lương người khác
@@ -1392,7 +2058,7 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "2.1.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "2.2.0" });
     // --- v2.1: font Be Vietnam Pro nhúng trong repo (OFL), không phụ thuộc mạng ngoài ---
     if (p === "/fonts.css" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=31536000, immutable",
@@ -1475,14 +2141,94 @@ const handler = async (req, res) => {
       }
       return json(res, 404, { error: "Not found." });
     }
+
+    // Webhook Stripe của chính tiệm: xác thực chữ ký, chỉ đánh dấu cọc đã trả khi Stripe báo thành công.
+    const stripeWh = p.match(/^\/api\/webhooks\/stripe\/([^/]+)$/);
+    if (stripeWh && req.method === "POST") {
+      const salon = db.prepare("SELECT * FROM salons WHERE slug=?").get(decodeURIComponent(stripeWh[1]));
+      if (!salon) return json(res, 404, { error: "Salon not found." });
+      const cfg = stripeConfig(salon.id);
+      const raw = await readRawBody(req);
+      if (!cfg?.webhookSecret || !stripeSignatureValid(raw, req.headers["stripe-signature"], cfg.webhookSecret))
+        return json(res, 400, { error: "Invalid Stripe signature." });
+      let event; try { event = JSON.parse(raw.toString("utf8")); } catch { return json(res, 400, { error: "Invalid event." }); }
+      const obj = event.data?.object || {};
+      if (["checkout.session.completed", "payment_intent.succeeded"].includes(event.type) &&
+          obj.metadata?.salon_id === salon.id && obj.metadata?.group_id)
+        markDepositPaid(salon.id, obj.metadata.group_id, obj.id || "");
+      return json(res, 200, { received: true });
+    }
+    // --- v2.2 public preview + group booking ---
+    const pubExtra = p.match(/^\/api\/public\/([^/]+)\/(catalog|catalog\/([^/]+)\/image|group-availability|book-group)$/);
+    if (pubExtra) {
+      const salon = db.prepare("SELECT * FROM salons WHERE slug=?").get(decodeURIComponent(pubExtra[1]));
+      if (!salon) return json(res, 404, { error: "Salon not found." });
+      ensureCatalog(salon);
+      if (pubExtra[3] && req.method === "GET") {
+        const item = db.prepare("SELECT * FROM catalog_items WHERE id=? AND salon_id=? AND visible=1")
+          .get(pubExtra[3], salon.id);
+        if (!item?.image_data) return json(res, 404, { error: "Image not found." });
+        res.writeHead(200, { "Content-Type": item.image_mime || "image/jpeg",
+          "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" });
+        return res.end(item.image_data);
+      }
+      if (pubExtra[2] === "catalog" && req.method === "GET") {
+        const rlKey = "catalog|" + (req.socket.remoteAddress || "?") + "|" + salon.id;
+        if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many requests. Please wait a moment." });
+        const qText = String(url.searchParams.get("q") || "").trim().toLowerCase();
+        const category = String(url.searchParams.get("category") || "");
+        const kind = String(url.searchParams.get("kind") || "");
+        let items = db.prepare("SELECT * FROM catalog_items WHERE salon_id=? AND visible=1 ORDER BY sort_order,name")
+          .all(salon.id).map(row => catalogPublicItem(salon, row));
+        if (category && category !== "all") items = items.filter(x => x.category === category);
+        if (kind && kind !== "all") items = items.filter(x => x.kind === kind);
+        if (qText) items = items.filter(x => (x.name + " " + x.description + " " + x.category).toLowerCase().includes(qText));
+        return json(res, 200, { salon_name: salonCleanName(salon), items,
+          note: "Photos marked Illustration are sample artwork, not photos of this salon's work." });
+      }
+      if (pubExtra[2] === "group-availability" && req.method === "POST") {
+        if (!salon.online_enabled) return json(res, 403, { error: "Online booking is currently turned off for this salon." });
+        const b = await readBody(req);
+        const rlKey = "group-avail|" + (req.socket.remoteAddress || "?") + "|" + salon.id;
+        if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many requests. Please wait a few minutes." });
+        try {
+          const dateStr = String(b.date || "");
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw httpError(400, "Please pick a date.");
+          const todayStr = salonDateStr(salon.timezone);
+          const maxStr = salonDateStr(salon.timezone, Date.now() + salon.booking_max_days * 86400000);
+          if (dateStr < todayStr || dateStr > maxStr)
+            throw httpError(400, `Please book between today and ${salon.booking_max_days} days ahead.`);
+          const guests = normalizeGuests(salon, b.guests);
+          return json(res, 200, { date: dateStr, timezone: salon.timezone, party_size: guests.length,
+            options: groupAvailability(salon, dateStr, guests, normPhone(b.phone)),
+            deposit_policy: depositPolicyTextEn(salon) });
+        } catch (e) { loginFailed(rlKey); return json(res, e.status || 400, { error: e.message }); }
+      }
+      if (pubExtra[2] === "book-group" && req.method === "POST") {
+        if (!salon.online_enabled) return json(res, 403, { error: "Online booking is currently turned off for this salon." });
+        const b = await readBody(req, 6 * 1024 * 1024);
+        const rlKey = "book-group|" + (req.socket.remoteAddress || "?") + "|" + normPhone(b.phone);
+        if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many booking attempts. Please wait a few minutes or call the salon." });
+        if (b.__too_large) { loginFailed(rlKey); return json(res, 413, { error: "Inspiration photos are too large. Please use smaller photos." }); }
+        try { return json(res, 201, await createOnlineBooking(salon, b, req)); }
+        catch (e) { loginFailed(rlKey); return json(res, e.status || 400, { error: e.message }); }
+      }
+      return json(res, 404, { error: "Not found." });
+    }
     const pub = p.match(/^\/api\/public\/([^/]+)(\/availability|\/book|\/waitlist)?$/);
     if (pub) {
       const salon = db.prepare("SELECT * FROM salons WHERE slug=?").get(decodeURIComponent(pub[1]));
       if (!salon) return json(res, 404, { error: "Salon not found." });
       if (!pub[2] && req.method === "GET") {
-        // Chỉ thông tin công khai: tên tiệm, dịch vụ, tên thợ. Không khách/lương/doanh thu.
+        ensureCatalog(salon);
+        // Chỉ thông tin công khai: tên tiệm, dịch vụ, mẫu/gói đang hiện, tên thợ. Không khách/lương/doanh thu.
         return json(res, 200, { salon_name: salon.name.replace(" (demo)", ""), timezone: salon.timezone,
           online_enabled: !!salon.online_enabled, booking_min_hours: salon.booking_min_hours, booking_max_days: salon.booking_max_days,
+          deposit: { ...depositPolicy(salon), policy_text: depositPolicyTextEn(salon),
+            payment_url: depositPolicy(salon).payment_url },
+          photo_limits: { max_photos: 3, max_each_mb: 1.5, formats: ["JPG", "PNG", "WebP"] },
+          catalog: db.prepare("SELECT * FROM catalog_items WHERE salon_id=? AND visible=1 ORDER BY sort_order,name")
+            .all(salon.id).map(row => catalogPublicItem(salon, row)),
           services: db.prepare("SELECT id,name,price,mins FROM services WHERE salon_id=? ORDER BY price DESC").all(salon.id),
           techs: db.prepare("SELECT id,name,skills FROM techs WHERE salon_id=? AND status<>'off' ORDER BY name").all(salon.id)
             .map(t => ({ id: t.id, name: t.name, skills: JSON.parse(t.skills) })) });
@@ -1507,60 +2253,12 @@ const handler = async (req, res) => {
       }
       if (pub[2] === "/book" && req.method === "POST") {
         if (!salon.online_enabled) return json(res, 403, { error: "Online booking is currently turned off for this salon." });
-        const b = await readBody(req);
-        const name = String(b.name || "").trim();
-        const phoneNorm = normPhone(b.phone);
-        const rlKey = "book|" + (req.socket.remoteAddress || "?") + "|" + phoneNorm;
+        const b = await readBody(req, 6 * 1024 * 1024);
+        const rlKey = "book|" + (req.socket.remoteAddress || "?") + "|" + normPhone(b.phone);
         if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many booking attempts. Please wait a few minutes or call the salon." });
-        const fail = (code, msg) => { loginFailed(rlKey); return json(res, code, { error: msg }); };
-        if (!name) return fail(400, "Please enter your name.");
-        if (phoneNorm.length < 7) return fail(400, "Please enter a valid phone number.");
-        const service = db.prepare("SELECT * FROM services WHERE id=? AND salon_id=?").get(b.service_id || "", salon.id);
-        if (!service) return fail(404, "Service not found.");
-        const startsAt = typeof b.starts_at === "number" ? b.starts_at : Date.parse(b.starts_at || "");
-        if (!Number.isFinite(startsAt)) return fail(400, "Please pick a time.");
-        if (startsAt < Date.now() + salon.booking_min_hours * 3600000)
-          return fail(400, `Please book at least ${salon.booking_min_hours} hour(s) ahead, or call the salon.`);
-        if (startsAt > Date.now() + salon.booking_max_days * 86400000)
-          return fail(400, `Please book within ${salon.booking_max_days} days.`);
-        const dateStr = salonDateStr(salon.timezone, startsAt);
-        const options = availableSlots(salon, service, dateStr, b.tech_id || "")
-          .filter(sl => sl.starts_at === startsAt);
-        if (!options.length) return fail(409, "That time was just taken or is outside working hours. Please pick another time.");
-        // First available: thợ ít lịch nhất hôm đó
-        const dayStart = epochFromZoned(salon.timezone, ...dateStr.split("-").map(Number), 0, 0);
-        const load = (tid) => db.prepare(`SELECT COUNT(*) c FROM appointments WHERE salon_id=? AND tech_id=?
-          AND status IN ('booked','confirmed') AND starts_at>=? AND starts_at<?`).get(salon.id, tid, dayStart, dayStart + 86400000).c;
-        const chosen = options.sort((a, z) => load(a.tech_id) - load(z.tech_id))[0];
-        const endsAt = startsAt + service.mins * 60000;
-        let result;
-        db.exec("BEGIN IMMEDIATE");
-        try {
-          const clash = db.prepare(`SELECT id FROM appointments WHERE salon_id=? AND tech_id=? AND status IN ('booked','confirmed')
-            AND starts_at IS NOT NULL AND starts_at < ? AND ends_at > ?`).get(salon.id, chosen.tech_id, endsAt, startsAt);
-          if (clash) { db.exec("ROLLBACK"); return fail(409, "That time was just taken. Please pick another time."); }
-          let customer = db.prepare("SELECT * FROM customers WHERE salon_id=?").all(salon.id)
-            .find(c => normPhone(c.phone) === phoneNorm);
-          if (!customer) {
-            const cid = id("cus_");
-            db.prepare(`INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note)
-              VALUES(?,?,?,?,?,0,0,0,?,?)`).run(cid, salon.id, name, String(b.phone).trim(), chosen.tech_id, b.sms_opt_in ? 1 : 0, "Đặt lịch online");
-            customer = { id: cid, name };
-          } else if (b.sms_opt_in && !customer.sms_opt_in) {
-            db.prepare("UPDATE customers SET sms_opt_in=1 WHERE id=?").run(customer.id);
-          }
-          const aid = id("appt_");
-          const whenText = fmtWhen(startsAt, salon.timezone);
-          db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at,source)
-            VALUES(?,?,?,'',?,?,?,?,?,'booked',0,?,'online')`).run(aid, salon.id, customer.id, service.id, chosen.tech_id, whenText, startsAt, endsAt, now());
-          db.prepare("INSERT INTO audit_log(id,salon_id,user_id,actor_name,action,detail,created_at) VALUES(?,?,'',?,?,?,?)")
-            .run(id("aud_"), salon.id, "Đặt lịch online", "Khách đặt lịch online", `${name} · ${service.name} · ${chosen.tech_name} · ${whenText}`, now());
-          db.exec("COMMIT");
-          result = { ok: true, salon_name: salon.name.replace(" (demo)", ""), service_name: service.name,
-            tech_name: chosen.tech_name, when_text: whenText, starts_at: startsAt };
-        } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
-        runReminders(); // xếp tin xác nhận nếu khách opt-in
-        return json(res, 201, result);
+        if (b.__too_large) { loginFailed(rlKey); return json(res, 413, { error: "Inspiration photos are too large. Please use smaller photos." }); }
+        try { return json(res, 201, await createOnlineBooking(salon, b, req)); }
+        catch (e) { loginFailed(rlKey); return json(res, e.status || 400, { error: e.message }); }
       }
       if (pub[2] === "/waitlist" && req.method === "POST") {
         const b = await readBody(req);
@@ -1706,7 +2404,8 @@ const handler = async (req, res) => {
     const user = authUser(req);
     if (!user) return json(res, 401, { error: "Chưa đăng nhập." });
     const S = user.salon_id;
-    const b = req.method === "GET" ? {} : await readBody(req);
+    const b = req.method === "GET" ? {} : await readBody(req, p.startsWith("/api/catalog") ? 3 * 1024 * 1024 : 1024 * 1024);
+    if (b.__too_large) return json(res, 413, { error: "Ảnh quá lớn. Nén ảnh xuống dưới 1,5 MB rồi thử lại." });
 
     if (p === "/api/logout" && req.method === "POST") {
       db.prepare("DELETE FROM sessions WHERE token=?").run((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
@@ -1779,12 +2478,201 @@ const handler = async (req, res) => {
     if (p === "/api/reminders/run" && req.method === "POST") {
       return json(res, 200, { ok: true, queued: runReminders() });
     }
-    if (p === "/api/state") return json(res, 200, salonState(S, user.role));
+    if (p === "/api/state") return json(res, 200, salonState(S, user.role, user.id));
+
+    // --- v2.2: preview catalog, cọc, ảnh mẫu, lịch nhóm ---
+    if (p === "/api/catalog" && req.method === "GET") {
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S); ensureCatalog(salon);
+      return json(res, 200, { items: db.prepare("SELECT * FROM catalog_items WHERE salon_id=? ORDER BY sort_order,name")
+        .all(S).map(catalogOwnerItem) });
+    }
+    if (p === "/api/catalog" && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không quản lý được trang xem trước." });
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S); ensureCatalog(salon);
+      try {
+        const item = validateCatalogInput(salon, b);
+        item.service_id = syncCatalogService(salon, item);
+        const cid = id("cat_");
+        db.prepare(`INSERT INTO catalog_items(id,salon_id,kind,name,description,category,price,duration_mins,
+          extra_price,extra_mins,service_id,included_service_ids,featured,is_new,seasonal,visible,sort_order,
+          image_mime,image_data,image_alt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .run(cid, S, item.kind, item.name, item.description, item.category, item.price, item.duration_mins,
+            item.extra_price, item.extra_mins, item.service_id, JSON.stringify(item.included_service_ids),
+            item.featured ? 1 : 0, item.is_new ? 1 : 0, item.seasonal ? 1 : 0, item.visible ? 1 : 0,
+            item.sort_order, item.image?.mime || "", item.image?.data || null, item.image_alt, now(), now());
+        audit(user, "Thêm mục xem trước", `${item.kind} · ${item.name}`);
+        return json(res, 201, { id: cid, service_id: item.service_id });
+      } catch (e) { return json(res, e.status || 400, { error: e.message }); }
+    }
+    if (p === "/api/catalog/reorder" && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không quản lý được trang xem trước." });
+      const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+      db.exec("BEGIN");
+      try {
+        ids.forEach((cid, i) => db.prepare("UPDATE catalog_items SET sort_order=?,updated_at=? WHERE id=? AND salon_id=?")
+          .run((i + 1) * 10, now(), cid, S));
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+      audit(user, "Sắp xếp trang xem trước", ids.length + " mục");
+      return json(res, 200, { ok: true });
+    }
+    m = p.match(/^\/api\/catalog\/([^/]+)\/image$/);
+    if (m && req.method === "GET") {
+      const item = db.prepare("SELECT * FROM catalog_items WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!item?.image_data) return json(res, 404, { error: "Không thấy ảnh mẫu." });
+      res.writeHead(200, { "Content-Type": item.image_mime || "image/jpeg",
+        "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" });
+      return res.end(item.image_data);
+    }
+    m = p.match(/^\/api\/catalog\/([^/]+)$/);
+    if (m && req.method === "PATCH") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không quản lý được trang xem trước." });
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+      const existing = db.prepare("SELECT * FROM catalog_items WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!existing) return json(res, 404, { error: "Không thấy mục xem trước trong tiệm này." });
+      try {
+        const item = validateCatalogInput(salon, b, existing);
+        item.service_id = syncCatalogService(salon, item);
+        db.prepare(`UPDATE catalog_items SET kind=?,name=?,description=?,category=?,price=?,duration_mins=?,
+          extra_price=?,extra_mins=?,service_id=?,included_service_ids=?,featured=?,is_new=?,seasonal=?,
+          visible=?,sort_order=?,image_mime=?,image_data=?,image_alt=?,updated_at=? WHERE id=? AND salon_id=?`)
+          .run(item.kind, item.name, item.description, item.category, item.price, item.duration_mins,
+            item.extra_price, item.extra_mins, item.service_id, JSON.stringify(item.included_service_ids),
+            item.featured ? 1 : 0, item.is_new ? 1 : 0, item.seasonal ? 1 : 0, item.visible ? 1 : 0,
+            item.sort_order, item.image?.mime || existing.image_mime || "",
+            item.image?.data || existing.image_data || null, item.image_alt, now(), m[1], S);
+        audit(user, "Sửa mục xem trước", `${item.kind} · ${item.name}${item.visible ? "" : " · đang ẩn"}`);
+        return json(res, 200, { ok: true, service_id: item.service_id });
+      } catch (e) { return json(res, e.status || 400, { error: e.message }); }
+    }
+    if (m && req.method === "DELETE") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không quản lý được trang xem trước." });
+      const existing = db.prepare("SELECT * FROM catalog_items WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!existing) return json(res, 404, { error: "Không thấy mục xem trước trong tiệm này." });
+      db.prepare("DELETE FROM catalog_items WHERE id=? AND salon_id=?").run(m[1], S);
+      audit(user, "Xóa mục xem trước", `${existing.kind} · ${existing.name}`);
+      return json(res, 200, { ok: true });
+    }
+    if (p === "/api/settings/deposit" && req.method === "GET") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm xem được cấu hình cọc." });
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+      return json(res, 200, { ...depositPolicy(salon), policy_text_en: depositPolicyTextEn(salon),
+        stripe_webhook_url: requestBase(req) + "/api/webhooks/stripe/" + salon.slug,
+        note: "Tiền cọc đi qua cổng/link của chính tiệm. Hệ thống không giữ tiền khách và chỉ ghi đã nhận khi Stripe báo thành công hoặc chủ xác nhận." });
+    }
+    if (p === "/api/settings/deposit" && req.method === "PUT") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm cài đặt được chính sách cọc." });
+      const cur = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+      const type = b.type === "percent" ? "percent" : "fixed";
+      const value = Math.max(0, Math.min(type === "percent" ? 100 : 1000, +b.value || 0));
+      const applies = DEPOSIT_APPLIES.includes(b.applies) ? b.applies : "new_or_long";
+      const paymentUrl = String(b.payment_url ?? cur.deposit_payment_url ?? "").trim();
+      if (paymentUrl && !/^https:\/\/[^\s]+$/.test(paymentUrl))
+        return json(res, 400, { error: "Link thanh toán của tiệm phải bắt đầu bằng https:// và không chứa khoảng trắng." });
+      const stripeSecret = String(b.stripe_secret_key || "").trim();
+      const stripeWebhook = String(b.stripe_webhook_secret || "").trim();
+      if (stripeSecret && !/^(sk|rk)_(test|live)_/.test(stripeSecret))
+        return json(res, 400, { error: "Stripe secret key phải bắt đầu bằng sk_test_, sk_live_, rk_test_ hoặc rk_live_." });
+      if (stripeWebhook && !/^whsec_/.test(stripeWebhook))
+        return json(res, 400, { error: "Stripe webhook secret phải bắt đầu bằng whsec_." });
+      db.prepare(`UPDATE salons SET deposit_enabled=?,deposit_type=?,deposit_value=?,deposit_applies=?,
+        deposit_long_mins=?,deposit_cancel_hours=?,deposit_payment_url=?,deposit_provider=?,
+        stripe_secret_enc=?,stripe_webhook_secret_enc=? WHERE id=?`).run(
+        b.enabled ? 1 : 0, type, value, applies,
+        Math.min(240, Math.max(15, Math.round(+b.long_mins || 75))),
+        Math.min(168, Math.max(0, Math.round(b.cancel_hours ?? 24))),
+        paymentUrl, String(b.provider || (stripeSecret || cur.stripe_secret_enc ? "stripe" : paymentUrl ? "payment_link" : "")).slice(0, 40),
+        b.clear_stripe ? "" : stripeSecret ? encryptSecret(stripeSecret) : cur.stripe_secret_enc,
+        b.clear_stripe ? "" : stripeWebhook ? encryptSecret(stripeWebhook) : cur.stripe_webhook_secret_enc, S);
+      audit(user, "Cài đặt chính sách cọc",
+        `${b.enabled ? "bật" : "tắt"} · ${type === "percent" ? value + "%" : "$" + value} · ${applies}${paymentUrl ? " · có link thanh toán" : ""}${stripeSecret ? " · đã cập nhật Stripe key (mã hóa)" : ""}`);
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+      return json(res, 200, { ok: true, ...depositPolicy(salon), policy_text_en: depositPolicyTextEn(salon) });
+    }
+    m = p.match(/^\/api\/appointments\/([^/]+)\/photos\/([^/]+)$/);
+    if (m && (req.method === "GET" || req.method === "DELETE")) {
+      const appt = db.prepare("SELECT * FROM appointments WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!appt) return json(res, 404, { error: "Không thấy lịch hẹn trong tiệm này." });
+      if (user.role === "tech" && appt.tech_id !== (user.tech_id || ""))
+        return json(res, 403, { error: "Thợ chỉ xem ảnh mẫu của lịch được giao cho mình." });
+      const photo = db.prepare("SELECT * FROM appointment_photos WHERE id=? AND appointment_id=? AND salon_id=?")
+        .get(m[2], m[1], S);
+      if (!photo) return json(res, 404, { error: "Không thấy ảnh mẫu." });
+      if (req.method === "DELETE") {
+        if (user.role === "tech") return json(res, 403, { error: "Thợ không xóa được ảnh mẫu khách gửi." });
+        db.prepare("DELETE FROM appointment_photos WHERE id=? AND salon_id=?").run(m[2], S);
+        audit(user, "Xóa ảnh mẫu khách gửi", appt.guest_name || appt.walkin_name || appt.when_text);
+        return json(res, 200, { ok: true });
+      }
+      db.prepare("UPDATE appointment_photos SET viewed_at=COALESCE(viewed_at,?) WHERE id=?").run(Date.now(), m[2]);
+      res.writeHead(200, { "Content-Type": photo.mime, "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff" });
+      return res.end(photo.data);
+    }
+    const depositAction = (rows, action) => {
+      const nowMs = Date.now();
+      for (const a of rows) {
+        if (action === "confirm_paid" && a.deposit_status === "pending")
+          db.prepare("UPDATE appointments SET deposit_status='paid',deposit_paid_at=? WHERE id=?").run(nowMs, a.id);
+        else if (action === "refund" && ["paid", "refund_pending"].includes(a.deposit_status))
+          db.prepare("UPDATE appointments SET deposit_status='refunded',deposit_refunded_at=? WHERE id=?").run(nowMs, a.id);
+        else if (action === "forfeit" && ["paid", "pending"].includes(a.deposit_status))
+          db.prepare("UPDATE appointments SET deposit_status='forfeited',deposit_forfeited_at=? WHERE id=?").run(nowMs, a.id);
+        else if (action === "waive" && a.deposit_status === "pending")
+          db.prepare("UPDATE appointments SET deposit_status='waived' WHERE id=?").run(a.id);
+      }
+    };
+    m = p.match(/^\/api\/appointments\/([^/]+)\/deposit$/);
+    if (m && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xử lý được cọc." });
+      if (["refund", "forfeit"].includes(b.action) && user.role !== "owner")
+        return json(res, 403, { error: "Chỉ chủ tiệm hoàn/mất cọc được." });
+      const appt = db.prepare("SELECT * FROM appointments WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!appt) return json(res, 404, { error: "Không thấy lịch hẹn trong tiệm này." });
+      if (!["confirm_paid", "refund", "forfeit", "waive"].includes(b.action))
+        return json(res, 400, { error: "Thao tác cọc không hợp lệ." });
+      depositAction([appt], b.action);
+      const after = db.prepare("SELECT deposit_status,deposit_amount FROM appointments WHERE id=?").get(m[1]);
+      audit(user, "Xử lý cọc lịch hẹn", `${appt.guest_name || appt.walkin_name || "khách"} · $${after.deposit_amount} · ${b.action} → ${after.deposit_status}`);
+      return json(res, 200, { ok: true, ...after });
+    }
+    m = p.match(/^\/api\/booking-groups\/([^/]+)\/(cancel|deposit)$/);
+    if (m && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không hủy/xử lý cọc cả nhóm được." });
+      const group = db.prepare("SELECT * FROM booking_groups WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!group) return json(res, 404, { error: "Không thấy lịch nhóm trong tiệm này." });
+      const rows = db.prepare("SELECT * FROM appointments WHERE salon_id=? AND group_id=? ORDER BY starts_at").all(S, m[1]);
+      if (m[2] === "deposit") {
+        if (["refund", "forfeit"].includes(b.action) && user.role !== "owner")
+          return json(res, 403, { error: "Chỉ chủ tiệm hoàn/mất cọc được." });
+        if (!["confirm_paid", "refund", "forfeit", "waive"].includes(b.action))
+          return json(res, 400, { error: "Thao tác cọc không hợp lệ." });
+        depositAction(rows, b.action);
+        const statuses = [...new Set(db.prepare("SELECT deposit_status FROM appointments WHERE group_id=?").all(m[1]).map(x => x.deposit_status))];
+        db.prepare("UPDATE booking_groups SET deposit_status=? WHERE id=?")
+          .run(statuses.length === 1 ? statuses[0] : "mixed", m[1]);
+        audit(user, "Xử lý cọc lịch nhóm", `${group.lead_name} · $${group.deposit_total} · ${b.action}`);
+        return json(res, 200, { ok: true, deposit_status: statuses.length === 1 ? statuses[0] : "mixed" });
+      }
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+      let cancelled = 0;
+      for (const a of rows) {
+        if (!["booked", "confirmed"].includes(a.status)) continue;
+        db.prepare("UPDATE appointments SET status='cancelled' WHERE id=?").run(a.id);
+        applyDepositOnStatus(a, "cancelled");
+        cancelled++;
+        await offerWaitlistForSlot(salon, a, requestBase(req));
+      }
+      db.prepare("UPDATE booking_groups SET status='cancelled' WHERE id=?").run(m[1]);
+      audit(user, "Hủy cả lịch nhóm", `${group.lead_name} · ${cancelled}/${group.party_size} khách · ảnh mẫu đã xóa theo chính sách`);
+      return json(res, 200, { ok: true, cancelled });
+    }
+
     // --- v0.6: tài khoản nhân viên (chỉ chủ), báo cáo, nhật ký, tìm khách ---
     if (p === "/api/staff" && req.method === "GET") {
       if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm quản lý được tài khoản nhân viên." });
       return json(res, 200, { staff: db.prepare(
-        "SELECT id,name,email,role,active,created_at FROM users WHERE salon_id=? ORDER BY created_at").all(S) });
+        "SELECT id,name,email,role,active,tech_id,created_at FROM users WHERE salon_id=? ORDER BY created_at").all(S) });
     }
     if (p === "/api/staff" && req.method === "POST") {
       if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm tạo được tài khoản nhân viên." });
@@ -1795,9 +2683,12 @@ const handler = async (req, res) => {
         return json(res, 400, { error: "Vai trò chỉ là lễ tân (receptionist) hoặc thợ (tech)." });
       if (db.prepare("SELECT id FROM users WHERE email=?").get(email))
         return json(res, 409, { error: "Email này đã có tài khoản trong hệ thống. Dùng email khác cho nhân viên." });
+      const techId = b.role === "tech" ? String(b.tech_id || "") : "";
+      if (techId && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(techId, S))
+        return json(res, 404, { error: "Không thấy thợ để gắn tài khoản trong tiệm này." });
       const uid = id("usr_");
-      db.prepare("INSERT INTO users(id,salon_id,name,email,pass_hash,role,created_at,active) VALUES(?,?,?,?,?,?,?,1)")
-        .run(uid, S, String(b.name).trim(), email, hashPass(b.password), b.role, now());
+      db.prepare("INSERT INTO users(id,salon_id,name,email,pass_hash,role,created_at,active,tech_id) VALUES(?,?,?,?,?,?,?,1,?)")
+        .run(uid, S, String(b.name).trim(), email, hashPass(b.password), b.role, now(), techId);
       audit(user, "Tạo tài khoản nhân viên", `${b.name} <${email}> · ${b.role === "tech" ? "thợ" : "lễ tân"}`);
       return json(res, 201, { id: uid });
     }
@@ -1808,6 +2699,14 @@ const handler = async (req, res) => {
       if (!target) return json(res, 404, { error: "Không thấy tài khoản trong tiệm này." });
       if (target.id === user.id) return json(res, 400, { error: "Không tự khóa tài khoản của chính mình." });
       if (target.role === "owner") return json(res, 400, { error: "Không khóa được tài khoản chủ tiệm." });
+      if (b.tech_id !== undefined && b.active === undefined) {
+        const techId = String(b.tech_id || "");
+        if (techId && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(techId, S))
+          return json(res, 404, { error: "Không thấy thợ để gắn tài khoản trong tiệm này." });
+        db.prepare("UPDATE users SET tech_id=? WHERE id=? AND salon_id=?").run(techId, m[1], S);
+        audit(user, "Gắn tài khoản thợ", `${target.name} → ${techId || "chưa gắn"}`);
+        return json(res, 200, { ok: true, tech_id: techId });
+      }
       const active = b.active ? 1 : 0;
       db.prepare("UPDATE users SET active=? WHERE id=? AND salon_id=?").run(active, m[1], S);
       if (!active) db.prepare("DELETE FROM sessions WHERE user_id=?").run(m[1]);
@@ -1927,8 +2826,8 @@ const handler = async (req, res) => {
         }
       }
       const aid = id("appt_");
-      db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,'booked',?,?)`).run(aid, S, b.customer_id || "", b.walkin_name || "", b.service_id, b.tech_id || "", whenText, startsAt, endsAt, +b.deposit || 0, now());
+      db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at,deposit_amount,deposit_status)
+        VALUES(?,?,?,?,?,?,?,?,?,'booked',?,?,?,?)`).run(aid, S, b.customer_id || "", b.walkin_name || "", b.service_id, b.tech_id || "", whenText, startsAt, endsAt, +b.deposit || 0, now(), +b.deposit || 0, (+b.deposit || 0) > 0 ? "pending" : "not_required");
       audit(user, "Đặt lịch hẹn", `${b.walkin_name || "khách"} · ${service.name} · ${whenText}`);
       const queued = runReminders();
       return json(res, 201, { id: aid, starts_at: startsAt, ends_at: endsAt, when_text: whenText, reminders_queued: queued });
@@ -1938,15 +2837,19 @@ const handler = async (req, res) => {
       if (!["booked", "confirmed", "done", "noshow", "cancelled"].includes(b.status))
         return json(res, 400, { error: "Trạng thái không hợp lệ." });
       const prev = db.prepare("SELECT * FROM appointments WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!prev) return json(res, 404, { error: "Không thấy lịch hẹn." });
+      if (user.role === "tech" && prev.tech_id !== (user.tech_id || ""))
+        return json(res, 403, { error: "Thợ chỉ đổi trạng thái lịch được giao cho mình." });
       const r = db.prepare("UPDATE appointments SET status=? WHERE id=? AND salon_id=?").run(b.status, m[1], S);
       if (!r.changes) return json(res, 404, { error: "Không thấy lịch hẹn." });
-      audit(user, "Đổi trạng thái lịch hẹn", b.status);
+      const depositStatus = applyDepositOnStatus(prev, b.status);
+      audit(user, "Đổi trạng thái lịch hẹn", `${b.status}${prev.deposit_amount ? " · cọc " + depositStatus : ""}${b.status === "cancelled" ? " · ảnh mẫu đã xóa" : ""}`);
       let waitlistOffer = null;
       if (["cancelled", "noshow"].includes(b.status) && prev && ["booked", "confirmed"].includes(prev.status)) {
         const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
         waitlistOffer = await offerWaitlistForSlot(salon, prev, requestBase(req));
       }
-      return json(res, 200, { ok: true, waitlist_offer: waitlistOffer
+      return json(res, 200, { ok: true, deposit_status: depositStatus, waitlist_offer: waitlistOffer
         ? { name: waitlistOffer.name, sent: !!waitlistOffer.sent,
             message: waitlistOffer.sent ? "Đã nhắn mời khách " + waitlistOffer.name + " trong danh sách chờ nhận chỗ này (hạn 30 phút)."
               : "Đã xếp tin mời khách " + waitlistOffer.name + " trong danh sách chờ nhận chỗ này (chưa gửi thật vì chưa cấu hình Twilio, hạn 30 phút)." }
