@@ -1,0 +1,13 @@
+{
+  "description": "CRM cho tiệm nail người Việt tại Mỹ — backend Node + SQLite, không dependency ngoài",
+  "engines": {
+    "node": "24.x"
+  },
+  "name": "tiemnail-crm-vercel-demo",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "version": "0.5.0-demo"
+}
