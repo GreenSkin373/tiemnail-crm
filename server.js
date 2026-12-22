@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL, cu
 CREATE TABLE IF NOT EXISTS tickets(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL, customer_name TEXT NOT NULL,
   tech_id TEXT NOT NULL, service_id TEXT NOT NULL, amount REAL NOT NULL, tip REAL NOT NULL DEFAULT 0,
   pay_method TEXT NOT NULL DEFAULT 'card', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS password_resets(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL, used_at INTEGER);
+CREATE TABLE IF NOT EXISTS audit_log(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL, user_id TEXT DEFAULT '',
+  actor_name TEXT NOT NULL, action TEXT NOT NULL, detail TEXT DEFAULT '', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL, customer_id TEXT DEFAULT '',
   to_name TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', dedupe_key TEXT UNIQUE,
   created_at TEXT NOT NULL);
@@ -51,6 +55,8 @@ addColumn("appointments", "ends_at", "ends_at INTEGER");
 addColumn("messages", "dedupe_key", "dedupe_key TEXT");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedupe ON messages(dedupe_key) WHERE dedupe_key IS NOT NULL");
 db.exec("CREATE INDEX IF NOT EXISTS idx_appt_starts ON appointments(salon_id, starts_at)");
+addColumn("users", "active", "active INTEGER NOT NULL DEFAULT 1");
+db.exec("CREATE INDEX IF NOT EXISTS idx_audit_salon ON audit_log(salon_id, created_at DESC)");
 
 const id = (p) => p + crypto.randomBytes(8).toString("hex");
 const now = () => new Date().toISOString();
@@ -62,6 +68,19 @@ function checkPass(pw, stored) {
   const [salt, hash] = stored.split(":");
   const calc = crypto.scryptSync(pw, salt, 64);
   return crypto.timingSafeEqual(calc, Buffer.from(hash, "hex"));
+}
+
+function audit(user, action, detail) {
+  try { db.prepare("INSERT INTO audit_log(id,salon_id,user_id,actor_name,action,detail,created_at) VALUES(?,?,?,?,?,?,?)")
+    .run(id("aud_"), user.salon_id, user.id, user.name, action, String(detail || ""), now()); } catch (e) { console.error("audit", e); }
+}
+const sha256 = (x) => crypto.createHash("sha256").update(x).digest("hex");
+function makeResetToken(userId) {
+  db.prepare("UPDATE password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL").run(Date.now(), userId);
+  const token = crypto.randomBytes(32).toString("hex");
+  db.prepare("INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES(?,?,?)")
+    .run(sha256(token), userId, Date.now() + 3600 * 1000);
+  return token;
 }
 
 const DEFAULT_SERVICES = [
@@ -82,7 +101,7 @@ const SEED_DEMO = process.env.SEED_DEMO === "true" || !!process.env.VERCEL || (p
 if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lotus.example")) {
   const salonId = id("sal_");
   db.prepare("INSERT INTO salons(id,name,timezone,created_at) VALUES(?,?,?,?)").run(salonId, "Lotus Nail Spa (demo)", "America/Chicago", now());
-  db.prepare("INSERT INTO users VALUES(?,?,?,?,?,?,?)").run(
+  db.prepare("INSERT INTO users(id,salon_id,name,email,pass_hash,role,created_at) VALUES(?,?,?,?,?,?,?)").run(
     id("usr_"), salonId, "Chủ tiệm demo", "owner@lotus.example", hashPass("Demo1234!"), "owner", now());
   const svc = seedSalon(salonId);
   const techIns = db.prepare("INSERT INTO techs(id,salon_id,name,skills,split_pct,turns_today,status) VALUES(?,?,?,?,?,?,?)");
@@ -132,7 +151,7 @@ function authUser(req) {
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
   const row = db.prepare(`SELECT u.*, s.name salon_name FROM sessions se JOIN users u ON u.id=se.user_id
-    JOIN salons s ON s.id=u.salon_id WHERE se.token=? AND se.expires_at>?`).get(token, Date.now());
+    JOIN salons s ON s.id=u.salon_id WHERE se.token=? AND se.expires_at>? AND u.active=1`).get(token, Date.now());
   return row || null;
 }
 function newSession(userId) {
@@ -243,7 +262,7 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "0.5.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "0.6.0" });
 
     if (p === "/api/register" && req.method === "POST") {
       const b = await readBody(req);
@@ -253,7 +272,7 @@ const handler = async (req, res) => {
         return json(res, 409, { error: "Email đã có tài khoản." });
       const salonId = id("sal_"), userId = id("usr_");
       db.prepare("INSERT INTO salons(id,name,timezone,created_at) VALUES(?,?,?,?)").run(salonId, b.salonName, validTimezone(b.timezone) ? b.timezone : "America/Chicago", now());
-      db.prepare("INSERT INTO users VALUES(?,?,?,?,?,?,?)").run(userId, salonId, b.name || "Chủ tiệm", b.email.toLowerCase(), hashPass(b.password), "owner", now());
+      db.prepare("INSERT INTO users(id,salon_id,name,email,pass_hash,role,created_at) VALUES(?,?,?,?,?,?,?)").run(userId, salonId, b.name || "Chủ tiệm", b.email.toLowerCase(), hashPass(b.password), "owner", now());
       seedSalon(salonId);
       return json(res, 201, { token: newSession(userId), salonName: b.salonName, role: "owner" });
     }
@@ -267,8 +286,30 @@ const handler = async (req, res) => {
         loginFailed(rlKey);
         return json(res, 401, { error: "Sai email hoặc mật khẩu." });
       }
+      if (!u.active) return json(res, 403, { error: "Tài khoản đã bị khóa. Liên hệ chủ tiệm để mở khóa." });
       loginFails.delete(rlKey);
       return json(res, 200, { token: newSession(u.id), salonName: u.salon_name, role: u.role, name: u.name });
+    }
+
+    if (p === "/api/forgot-password" && req.method === "POST") {
+      const b = await readBody(req);
+      const u = db.prepare("SELECT id, active FROM users WHERE email=?").get(String(b.email || "").toLowerCase());
+      if (u && u.active) makeResetToken(u.id);
+      // Token chỉ gửi qua email khi SMTP đã cấu hình trên VPS; API công khai không bao giờ trả token.
+      // Trên demo chưa có SMTP: nhân viên nhờ chủ tiệm đặt lại trong tab Nhân viên.
+      return json(res, 200, { ok: true, message: "Nếu email có tài khoản, mã đặt lại mật khẩu sẽ được gửi qua email khi hệ thống email đã cấu hình. Trên bản demo, nhờ chủ tiệm đặt lại giúp trong tab Nhân viên." });
+    }
+    if (p === "/api/reset-password" && req.method === "POST") {
+      const b = await readBody(req);
+      if (!b.token || !b.new_password || b.new_password.length < 8)
+        return json(res, 400, { error: "Cần mã đặt lại và mật khẩu mới từ 8 ký tự." });
+      const row = db.prepare("SELECT * FROM password_resets WHERE token_hash=?").get(sha256(String(b.token)));
+      if (!row || row.used_at || row.expires_at < Date.now())
+        return json(res, 400, { error: "Mã đặt lại không đúng hoặc đã hết hạn. Xin mã mới." });
+      db.prepare("UPDATE users SET pass_hash=? WHERE id=?").run(hashPass(b.new_password), row.user_id);
+      db.prepare("UPDATE password_resets SET used_at=? WHERE token_hash=?").run(Date.now(), row.token_hash);
+      db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.user_id);
+      return json(res, 200, { ok: true });
     }
 
     const user = authUser(req);
@@ -303,15 +344,113 @@ const handler = async (req, res) => {
       return json(res, 200, { ok: true, queued: runReminders() });
     }
     if (p === "/api/state") return json(res, 200, salonState(S, user.role));
+    let m;
+    // --- v0.6: tài khoản nhân viên (chỉ chủ), báo cáo, nhật ký, tìm khách ---
+    if (p === "/api/staff" && req.method === "GET") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm quản lý được tài khoản nhân viên." });
+      return json(res, 200, { staff: db.prepare(
+        "SELECT id,name,email,role,active,created_at FROM users WHERE salon_id=? ORDER BY created_at").all(S) });
+    }
+    if (p === "/api/staff" && req.method === "POST") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm tạo được tài khoản nhân viên." });
+      const email = String(b.email || "").trim().toLowerCase();
+      if (!b.name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !b.password || b.password.length < 8)
+        return json(res, 400, { error: "Cần tên, email hợp lệ và mật khẩu tạm từ 8 ký tự." });
+      if (!["receptionist", "tech"].includes(b.role))
+        return json(res, 400, { error: "Vai trò chỉ là lễ tân (receptionist) hoặc thợ (tech)." });
+      if (db.prepare("SELECT id FROM users WHERE email=?").get(email))
+        return json(res, 409, { error: "Email này đã có tài khoản trong hệ thống. Dùng email khác cho nhân viên." });
+      const uid = id("usr_");
+      db.prepare("INSERT INTO users(id,salon_id,name,email,pass_hash,role,created_at,active) VALUES(?,?,?,?,?,?,?,1)")
+        .run(uid, S, String(b.name).trim(), email, hashPass(b.password), b.role, now());
+      audit(user, "Tạo tài khoản nhân viên", `${b.name} <${email}> · ${b.role === "tech" ? "thợ" : "lễ tân"}`);
+      return json(res, 201, { id: uid });
+    }
+    m = p.match(/^\/api\/staff\/([^/]+)$/);
+    if (m && req.method === "PATCH") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm khóa/mở khóa được tài khoản." });
+      const target = db.prepare("SELECT * FROM users WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!target) return json(res, 404, { error: "Không thấy tài khoản trong tiệm này." });
+      if (target.id === user.id) return json(res, 400, { error: "Không tự khóa tài khoản của chính mình." });
+      if (target.role === "owner") return json(res, 400, { error: "Không khóa được tài khoản chủ tiệm." });
+      const active = b.active ? 1 : 0;
+      db.prepare("UPDATE users SET active=? WHERE id=? AND salon_id=?").run(active, m[1], S);
+      if (!active) db.prepare("DELETE FROM sessions WHERE user_id=?").run(m[1]);
+      audit(user, active ? "Mở khóa tài khoản" : "Khóa tài khoản", `${target.name} <${target.email}>`);
+      return json(res, 200, { ok: true, active });
+    }
+    m = p.match(/^\/api\/staff\/([^/]+)\/reset-password$/);
+    if (m && req.method === "POST") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm đặt lại mật khẩu cho nhân viên." });
+      const target = db.prepare("SELECT * FROM users WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!target) return json(res, 404, { error: "Không thấy tài khoản trong tiệm này." });
+      if (!b.new_password || b.new_password.length < 8)
+        return json(res, 400, { error: "Mật khẩu mới cần từ 8 ký tự." });
+      db.prepare("UPDATE users SET pass_hash=? WHERE id=?").run(hashPass(b.new_password), m[1]);
+      db.prepare("DELETE FROM sessions WHERE user_id=?").run(m[1]);
+      audit(user, "Đặt lại mật khẩu nhân viên", `${target.name} <${target.email}>`);
+      return json(res, 200, { ok: true });
+    }
+    m = p.match(/^\/api\/staff\/([^/]+)\/reset-token$/);
+    if (m && req.method === "POST") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm tạo được mã đặt lại mật khẩu." });
+      const target = db.prepare("SELECT * FROM users WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!target) return json(res, 404, { error: "Không thấy tài khoản trong tiệm này." });
+      const token = makeResetToken(m[1]);
+      audit(user, "Tạo mã đặt lại mật khẩu", `${target.name} <${target.email}>`);
+      return json(res, 201, { token, expires_in_mins: 60 });
+    }
+    if (p === "/api/report" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được báo cáo doanh thu/lương của tiệm." });
+      const days = url.searchParams.get("days") === "30" ? 30 : 7;
+      const cutoffMs = Date.now() - days * 24 * 3600 * 1000;
+      const cutoffIso = new Date(cutoffMs).toISOString();
+      const tickets = db.prepare("SELECT * FROM tickets WHERE salon_id=? AND created_at>=?").all(S, cutoffIso);
+      const revenue = tickets.reduce((a, k) => a + k.amount, 0);
+      const tips = tickets.reduce((a, k) => a + k.tip, 0);
+      const techs = db.prepare("SELECT * FROM techs WHERE salon_id=? ORDER BY name").all(S);
+      const byTech = techs.map(t => {
+        const mine = tickets.filter(k => k.tech_id === t.id);
+        const sales = mine.reduce((a, k) => a + k.amount, 0);
+        const tip = mine.reduce((a, k) => a + k.tip, 0);
+        const commission = sales * t.split_pct / 100;
+        return { tech_id: t.id, name: t.name, split_pct: t.split_pct, bills: mine.length, sales, tip, commission, pay: commission + tip };
+      }).filter(x => x.bills > 0);
+      const appts = db.prepare("SELECT status, COUNT(*) c FROM appointments WHERE salon_id=? AND starts_at>=? AND starts_at<=? GROUP BY status")
+        .all(S, cutoffMs, Date.now());
+      const apptCount = (st) => (appts.find(a => a.status === st) || {}).c || 0;
+      const upcoming = db.prepare("SELECT COUNT(*) c FROM appointments WHERE salon_id=? AND starts_at>? AND status IN ('booked','confirmed')")
+        .get(S, Date.now()).c;
+      const lapsed = db.prepare("SELECT id,name,phone,last_visit_days,sms_opt_in FROM customers WHERE salon_id=? AND last_visit_days>=45 ORDER BY last_visit_days DESC").all(S);
+      const queued = db.prepare("SELECT COUNT(*) c FROM messages WHERE salon_id=? AND status='queued'").get(S).c;
+      return json(res, 200, { days, revenue, tips, bills: tickets.length,
+        avg_ticket: tickets.length ? revenue / tickets.length : 0,
+        by_tech: byTech,
+        appointments: { done: apptCount("done"), noshow: apptCount("noshow"), cancelled: apptCount("cancelled"),
+          confirmed: apptCount("confirmed"), booked: apptCount("booked"), upcoming },
+        lapsed_count: lapsed.length, lapsed, queued_messages: queued });
+    }
+    if (p === "/api/audit" && req.method === "GET") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm xem được nhật ký thao tác." });
+      return json(res, 200, { entries: db.prepare(
+        "SELECT actor_name,action,detail,created_at FROM audit_log WHERE salon_id=? ORDER BY created_at DESC, rowid DESC LIMIT 200").all(S) });
+    }
+    if (p === "/api/customers" && req.method === "GET") {
+      const q = "%" + String(url.searchParams.get("q") || "").trim() + "%";
+      return json(res, 200, { customers: db.prepare(
+        "SELECT * FROM customers WHERE salon_id=? AND (name LIKE ? OR phone LIKE ?) ORDER BY last_visit_days DESC").all(S, q, q) });
+    }
+
 
     if (p === "/api/techs" && req.method === "POST") {
       if (!b.name) return json(res, 400, { error: "Thiếu tên thợ." });
       const tid = id("tech_");
       db.prepare("INSERT INTO techs(id,salon_id,name,skills,split_pct,turns_today,status) VALUES(?,?,?,?,?,0,'free')")
         .run(tid, S, b.name, JSON.stringify(b.skills || []), Math.min(90, Math.max(10, +b.split_pct || 60)));
+      audit(user, "Thêm thợ", b.name);
       return json(res, 201, { id: tid });
     }
-    let m = p.match(/^\/api\/techs\/([^/]+)\/status$/);
+    m = p.match(/^\/api\/techs\/([^/]+)\/status$/);
     if (m && req.method === "PATCH") {
       if (!["free", "busy", "off"].includes(b.status)) return json(res, 400, { error: "Trạng thái không hợp lệ." });
       const r = db.prepare("UPDATE techs SET status=? WHERE id=? AND salon_id=?").run(b.status, m[1], S);
@@ -322,6 +461,7 @@ const handler = async (req, res) => {
       const cid = id("cus_");
       db.prepare(`INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note)
         VALUES(?,?,?,?,?,0,0,0,?,?)`).run(cid, S, b.name, b.phone || "", b.pref_tech_id || "", b.sms_opt_in ? 1 : 0, b.note || "");
+      audit(user, "Thêm khách", b.name);
       return json(res, 201, { id: cid });
     }
     if (p === "/api/appointments" && req.method === "POST") {
@@ -346,6 +486,7 @@ const handler = async (req, res) => {
       const aid = id("appt_");
       db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,'booked',?,?)`).run(aid, S, b.customer_id || "", b.walkin_name || "", b.service_id, b.tech_id || "", whenText, startsAt, endsAt, +b.deposit || 0, now());
+      audit(user, "Đặt lịch hẹn", `${b.walkin_name || "khách"} · ${service.name} · ${whenText}`);
       const queued = runReminders();
       return json(res, 201, { id: aid, starts_at: startsAt, ends_at: endsAt, when_text: whenText, reminders_queued: queued });
     }
@@ -354,6 +495,7 @@ const handler = async (req, res) => {
       if (!["booked", "confirmed", "done", "noshow", "cancelled"].includes(b.status))
         return json(res, 400, { error: "Trạng thái không hợp lệ." });
       const r = db.prepare("UPDATE appointments SET status=? WHERE id=? AND salon_id=?").run(b.status, m[1], S);
+      if (r.changes) audit(user, "Đổi trạng thái lịch hẹn", b.status);
       return r.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: "Không thấy lịch hẹn." });
     }
     if (p === "/api/queue" && req.method === "POST") {
@@ -381,6 +523,7 @@ const handler = async (req, res) => {
           VALUES(?,?,'',?,?,?,'Walk-in · đang làm',?,?,'confirmed',0,?)`).run(id("appt_"), S, q.customer_name, q.service_id, t.id, Date.now(), Date.now() + (svcRow?.mins || 60) * 60000, now());
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
+      audit(user, "Giao turn", `${q.customer_name} → ${t.name}`);
       return json(res, 200, { ok: true, tech: { id: t.id, name: t.name } });
     }
     if (p === "/api/tickets" && req.method === "POST") {
@@ -397,6 +540,7 @@ const handler = async (req, res) => {
       db.prepare("INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at) VALUES(?,?,'',?,'review_rebook',?,'queued',?)")
         .run(id("msg_"), S, b.customer_name,
           `Hi ${first}, thanks for visiting ${user.salon_name.replace(" (demo)", "")}! We'd love your honest review, and we can hold your next appointment at the same time in a few weeks. Reply STOP to opt out.`, now());
+      audit(user, "Checkout", `${b.customer_name} · thợ ${tech.name} · $${Math.max(0, +b.amount || 0)} + tip $${Math.max(0, +b.tip || 0)}`);
       return json(res, 201, { id: tid });
     }
     m = p.match(/^\/api\/winback\/([^/]+)$/);
@@ -420,6 +564,7 @@ const handler = async (req, res) => {
       const sid = id("svc_");
       db.prepare("INSERT INTO services(id,salon_id,name,price,mins,cycle_days) VALUES(?,?,?,?,?,?)")
         .run(sid, S, String(b.name).trim(), +b.price, Math.round(+b.mins), Math.max(0, Math.round(+b.cycle_days || 0)));
+      audit(user, "Thêm dịch vụ", `${String(b.name).trim()} · $${+b.price}`);
       return json(res, 201, { id: sid });
     }
     m = p.match(/^\/api\/services\/([^/]+)$/);
@@ -432,6 +577,7 @@ const handler = async (req, res) => {
           (SELECT COUNT(*) FROM appointments WHERE service_id=?) +
           (SELECT COUNT(*) FROM queue WHERE service_id=?) c`).get(m[1], m[1], m[1]).c;
         if (used) return json(res, 409, { error: "Dịch vụ đã có bill/lịch hẹn nên không xóa để giữ lịch sử. Anh sửa tên/giá, hoặc để nguyên và không dùng nữa." });
+        audit(user, "Xóa dịch vụ", svcRow.name);
         db.prepare("DELETE FROM services WHERE id=? AND salon_id=?").run(m[1], S);
         for (const t of db.prepare("SELECT id,skills FROM techs WHERE salon_id=?").all(S)) {
           const skills = JSON.parse(t.skills).filter(x => x !== m[1]);
@@ -445,6 +591,7 @@ const handler = async (req, res) => {
       const cycle = b.cycle_days !== undefined ? Math.max(0, Math.round(+b.cycle_days || 0)) : svcRow.cycle_days;
       if (!name || !(price >= 0) || !(mins > 0)) return json(res, 400, { error: "Tên không được trống, giá từ 0, thời lượng lớn hơn 0 phút." });
       db.prepare("UPDATE services SET name=?,price=?,mins=?,cycle_days=? WHERE id=? AND salon_id=?").run(name, price, mins, cycle, m[1], S);
+      audit(user, "Sửa dịch vụ", `${name} · $${price}`);
       return json(res, 200, { ok: true });
     }
     m = p.match(/^\/api\/techs\/([^/]+)$/);
@@ -457,6 +604,7 @@ const handler = async (req, res) => {
           (SELECT COUNT(*) FROM appointments WHERE tech_id=? AND status IN ('booked','confirmed')) c`).get(m[1], m[1]).c;
         if (used) return json(res, 409, { error: "Thợ đã có bill hoặc lịch sắp tới nên không xóa để giữ lương/lịch sử. Anh chuyển trạng thái sang Nghỉ thay vì xóa." });
         db.prepare("UPDATE customers SET pref_tech_id='' WHERE salon_id=? AND pref_tech_id=?").run(S, m[1]);
+        audit(user, "Xóa thợ", techRow.name);
         db.prepare("DELETE FROM techs WHERE id=? AND salon_id=?").run(m[1], S);
         return json(res, 200, { ok: true });
       }
@@ -469,6 +617,7 @@ const handler = async (req, res) => {
         skills = JSON.stringify(b.skills.filter(x => valid.has(x)));
       }
       db.prepare("UPDATE techs SET name=?,split_pct=?,skills=? WHERE id=? AND salon_id=?").run(name, split, skills, m[1], S);
+      audit(user, "Sửa thợ", `${name} · ăn chia ${split}%`);
       return json(res, 200, { ok: true });
     }
     m = p.match(/^\/api\/customers\/([^/]+)$/);
@@ -481,6 +630,7 @@ const handler = async (req, res) => {
         if (used) return json(res, 409, { error: "Khách còn lịch hẹn sắp tới. Anh hủy lịch trước rồi mới xóa khách." });
         db.prepare("DELETE FROM messages WHERE salon_id=? AND customer_id=?").run(S, m[1]);
         db.prepare("UPDATE appointments SET customer_id='' WHERE salon_id=? AND customer_id=?").run(S, m[1]);
+        audit(user, "Xóa khách", custRow.name);
         db.prepare("DELETE FROM customers WHERE id=? AND salon_id=?").run(m[1], S);
         return json(res, 200, { ok: true });
       }
@@ -492,6 +642,7 @@ const handler = async (req, res) => {
         b.pref_tech_id !== undefined ? String(b.pref_tech_id || "") : custRow.pref_tech_id,
         b.sms_opt_in !== undefined ? (b.sms_opt_in ? 1 : 0) : custRow.sms_opt_in,
         b.note !== undefined ? String(b.note) : custRow.note, m[1], S);
+      audit(user, "Sửa khách", name);
       return json(res, 200, { ok: true });
     }
 
@@ -514,9 +665,9 @@ module.exports = handler;
 if (require.main === module) {
   const server = http.createServer(handler);
   server.listen(PORT, () => console.log(`TiệmNail CRM backend: http://localhost:${PORT}  DB: ${DB_PATH}  env: ${process.env.NODE_ENV || "development"}  demo-seed: ${SEED_DEMO}`));
-  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => {
-    console.log(sig + " — đóng máy chủ, chốt dữ liệu SQLite...");
-    server.close(() => { try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); db.close(); } catch {} process.exit(0); });
-    setTimeout(() => process.exit(0), 5000).unref();
-  });
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => {
+  console.log(sig + " — đóng máy chủ, chốt dữ liệu SQLite...");
+  server.close(() => { try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); db.close(); } catch {} process.exit(0); });
+  setTimeout(() => process.exit(0), 5000).unref();
+});
 }

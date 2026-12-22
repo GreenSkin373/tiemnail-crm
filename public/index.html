@@ -26,21 +26,32 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 <nav id="tabs"></nav><main id="app">Đang tải…</main>
 <script>
 let token=localStorage.getItem("tn-token")||"",me=null,db=null,tab="dashboard";
-const TABS=[["dashboard","Tổng quan"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"]];
+const TABS=[["dashboard","Tổng quan"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
+const roleName=r=>({owner:"chủ tiệm",receptionist:"lễ tân",tech:"thợ"}[r]||r);
+function visibleTabs(){return TABS.filter(t=>{
+ if(t[0]==="staff"||t[0]==="audit")return me&&me.role==="owner";
+ if(t[0]==="report")return me&&me.role!=="tech";
+ return true})}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const money=n=>"$"+Number(n||0).toLocaleString("en-US",{maximumFractionDigits:0});
 const svc=id=>db.services.find(s=>s.id===id)||{name:"—",price:0};
-const tech=id=>db.techs.find(t=>t.id===id);const cust=id=>db.customers.find(c=>c.id===id);
+const tech=id=>db.techs.find(t=>t.id===id);const canManage=()=>me&&me.role!=="tech";const cust=id=>db.customers.find(c=>c.id===id);
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Content-Type":"application/json",Authorization:"Bearer "+token,...(opts.headers||{})}});
  const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("Lỗi "+r.status));return data}
 async function load(){me=await api("/api/me");db=await api("/api/state");
- $("#salonLine").textContent=me.salonName+" · "+me.name+" ("+me.role+") · múi giờ tiệm: "+(me.timezone||"America/Chicago")+" · dữ liệu trên máy chủ, tách riêng theo tiệm.";render()}
+ $("#salonLine").textContent=me.salonName+" · "+me.name+" ("+roleName(me.role)+") · múi giờ tiệm: "+(me.timezone||"America/Chicago")+" · dữ liệu trên máy chủ, tách riêng theo tiệm.";render()}
 function showLogin(msg=""){$("#tabs").innerHTML="";
  $("#app").innerHTML='<div class="card login"><h2>Đăng nhập</h2>'+(msg?'<p class="err">'+esc(msg)+'</p>':"")+
  '<form id="loginForm" style="grid-template-columns:1fr"><label>Email<input name="email" type="email" required value="owner@lotus.example"></label>'+
  '<label>Mật khẩu<input name="password" type="password" required></label><button class="btn primary">Đăng nhập</button></form>'+
- '<p class="note">Tài khoản demo: owner@lotus.example / Demo1234!</p><hr style="border-color:var(--line)">'+
+ '<p class="note">Tài khoản demo: owner@lotus.example / Demo1234!</p>'+
+ '<h2>Quên mật khẩu</h2><form id="forgotForm" style="grid-template-columns:1fr"><label>Email<input name="email" type="email" required></label>'+
+ '<button class="btn">Xin mã đặt lại mật khẩu</button></form>'+
+ '<p class="note">Mã đặt lại gửi qua email khi máy chủ đã cấu hình SMTP (lên VPS). Bản demo chưa có email: nhờ chủ tiệm đặt lại giúp trong tab Nhân viên, hoặc chủ tạo mã rồi đưa cho anh/chị nhập ở dưới.</p>'+
+ '<form id="resetForm" style="grid-template-columns:1fr"><label>Mã đặt lại (chủ tiệm đưa)<input name="token" required></label>'+
+ '<label>Mật khẩu mới (từ 8 ký tự)<input name="new_password" type="password" required></label>'+
+ '<button class="btn">Đặt lại mật khẩu</button></form><hr style="border-color:var(--line)">'+
  '<h2>Mở tiệm mới</h2><form id="regForm" style="grid-template-columns:1fr"><label>Tên tiệm<input name="salonName" required></label>'+
  '<label>Tên chủ tiệm<input name="name"></label><label>Email<input name="email" type="email" required></label>'+
  '<label>Mật khẩu (từ 8 ký tự)<input name="password" type="password" required></label>'+
@@ -48,17 +59,21 @@ function showLogin(msg=""){$("#tabs").innerHTML="";
  '<button class="btn">Tạo tài khoản tiệm</button></form></div>';
  $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   try{const r=await api("/api/login",{method:"POST",body:JSON.stringify(f)});token=r.token;localStorage.setItem("tn-token",token);load()}catch(err){showLogin(err.message)}};
+ $("#forgotForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  try{const r=await api("/api/forgot-password",{method:"POST",body:JSON.stringify(f)});alert(r.message)}catch(err){alert(err.message)}};
+ $("#resetForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  try{await api("/api/reset-password",{method:"POST",body:JSON.stringify(f)});alert("Đã đặt lại mật khẩu. Đăng nhập bằng mật khẩu mới.")}catch(err){alert(err.message)}};
  $("#regForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   try{const r=await api("/api/register",{method:"POST",body:JSON.stringify(f)});token=r.token;localStorage.setItem("tn-token",token);load()}catch(err){showLogin(err.message)}};
 }
 function pill(s){const m={free:["green","Rảnh"],busy:["pink","Đang làm khách"],off:["red","Nghỉ"],confirmed:["green","Đã xác nhận"],booked:["gold","Đã đặt"],done:["green","Xong"],noshow:["red","No-show"],cancelled:["red","Đã hủy"]};const x=m[s]||["",s];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
-function render(){$("#tabs").innerHTML=TABS.map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
- '<button onclick="logout()">Đăng xuất</button>';({dashboard,queue,appointments,customers,checkout,winback,services}[tab])()}
+function render(){$("#tabs").innerHTML=visibleTabs().map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
+ '<button onclick="logout()">Đăng xuất</button>';({dashboard,queue,appointments,customers,checkout,winback,services,report,staff,audit,account}[tab]||dashboard)()}
 function go(t){tab=t;render()}
 async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}token="";localStorage.removeItem("tn-token");showLogin()}
 async function act(fn){try{await fn();await load()}catch(e){alert(e.message)}}
 function techTable(){return '<table><tr><th>Thợ</th><th>Trạng thái</th><th>Turn hôm nay</th><th>Ăn chia</th><th></th></tr>'+
- db.techs.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+pill(t.status)+'</td><td>'+t.turns_today+'</td><td>'+t.split_pct+'/'+(100-t.split_pct)+'</td><td><button class="btn small" onclick="editTech(\''+t.id+'\')">Sửa</button> <button class="btn small" onclick="delTech(\''+t.id+'\')">Xóa</button></td></tr>').join("")+'</table>'}
+ db.techs.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+pill(t.status)+'</td><td>'+t.turns_today+'</td><td>'+t.split_pct+'/'+(100-t.split_pct)+'</td><td>'+(canManage()?'<button class="btn small" onclick="editTech(\''+t.id+'\')">Sửa</button> <button class="btn small" onclick="delTech(\''+t.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
 function dashboard(){const d=db.dashboard;
  $("#app").innerHTML='<div class="grid">'+
  '<div class="card kpi"><b>'+money(d.revenue)+'</b><span>Doanh thu dịch vụ ('+d.bills+' bill)</span></div>'+
@@ -109,8 +124,7 @@ function appointments(){
  '<label>Cọc (USD)<input name="deposit" type="number" min="0" value="0"></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu lịch hẹn</button></label></form>'+
  '<p class="note">Giờ hẹn lưu theo mốc thời gian thật và hiển thị theo múi giờ của tiệm. Thợ đã có khách trùng giờ sẽ bị máy chủ chặn. Đặt xong hệ thống tự xếp tin xác nhận, nhắc 48 giờ và 24 giờ cho khách đã đồng ý nhận tin.</p></div>'+
- '<div class="card"><h2>Tất cả lịch hẹn</h2><table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th><th></th></tr>'+
- db.appointments.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td><td><button class="btn small" onclick="apptStatus(\''+a.id+'\',\'confirmed\')">Xác nhận</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'noshow\')">No-show</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'cancelled\')">Hủy</button></td></tr>').join("")+'</table></div>';
+ '<div class="card"><h2>Tất cả lịch hẹn</h2><label style="max-width:240px">Lọc theo ngày<input type="date" id="apptDate" onchange="filterApptDate(this.value)"></label><div id="apptList">'+apptRows(db.appointments)+'</div></div>';
  $("#aForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   f.starts_at=zonedToEpoch(f.starts_local,me.timezone||'America/Chicago');delete f.starts_local;
   act(()=>api("/api/appointments",{method:"POST",body:JSON.stringify(f)}))};
@@ -122,8 +136,7 @@ function customers(){
  '<label>Thợ quen<select name="pref_tech_id"><option value="">Chưa có</option>'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select></label>'+
  '<label>Đồng ý nhận tin?<select name="sms_opt_in"><option value="1">Đã đồng ý</option><option value="0">Chưa đồng ý</option></select></label>'+
  '<label>Ghi chú<input name="note"></label><label>&nbsp;<button class="btn primary" style="width:100%">Lưu khách</button></label></form></div>'+
- '<div class="card"><h2>Khách hàng ('+db.customers.length+')</h2><table><tr><th>Khách</th><th>Thợ quen</th><th>Lần cuối</th><th>Số lần</th><th>Đã chi</th><th>Nhận tin</th><th>Ghi chú</th><th></th></tr>'+
- db.customers.map(c=>'<tr><td><b>'+esc(c.name)+'</b><br><span class="note">'+esc(c.phone)+'</span></td><td>'+esc(tech(c.pref_tech_id)?.name||"—")+'</td><td>'+(c.last_visit_days>=45?'<span class="pill red">'+c.last_visit_days+' ngày</span>':c.last_visit_days+" ngày")+'</td><td>'+c.visits+'</td><td>'+money(c.spent)+'</td><td>'+(c.sms_opt_in?'<span class="pill green">Opt-in</span>':'<span class="pill red">Chưa</span>')+'</td><td>'+esc(c.note)+'</td><td><button class="btn small" onclick="editCust(\''+c.id+'\')">Sửa</button> <button class="btn small" onclick="delCust(\''+c.id+'\')">Xóa</button></td></tr>').join("")+'</table></div>';
+ '<div class="card"><h2>Khách hàng ('+db.customers.length+')</h2><label style="max-width:320px">Tìm theo tên hoặc số điện thoại<input id="custQ" placeholder="Sarah hoặc 555-0142" oninput="filterCust(this.value)"></label><div id="custList">'+custRows(db.customers)+'</div></div>';
  $("#cForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.sms_opt_in=f.sms_opt_in==="1";
   act(()=>api("/api/customers",{method:"POST",body:JSON.stringify(f)}))};
 }
@@ -196,6 +209,67 @@ function editCust(id){const c=cust(id);if(!c)return;const name=prompt("Tên khá
  const opt=confirm("Khách đã đồng ý nhận tin SMS? OK = đã đồng ý, Cancel = chưa đồng ý.");
  act(()=>api("/api/customers/"+id,{method:"PATCH",body:JSON.stringify({name,phone,note,sms_opt_in:opt})}))}
 function delCust(id){const c=cust(id);if(c&&confirm("Xóa khách "+c.name+"? Khách còn lịch hẹn sắp tới sẽ bị máy chủ chặn."))act(()=>api("/api/customers/"+id,{method:"DELETE"}))}
+
+function apptRows(list){if(!list.length)return '<p class="note">Không có lịch nào khớp.</p>';
+ return '<table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th><th></th></tr>'+
+ list.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td><td><button class="btn small" onclick="apptStatus(\''+a.id+'\',\'confirmed\')">Xác nhận</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'noshow\')">No-show</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'cancelled\')">Hủy</button></td></tr>').join("")+'</table>'}
+function filterApptDate(v){const list=v?db.appointments.filter(a=>a.starts_at&&new Intl.DateTimeFormat("en-CA",{timeZone:me.timezone||"America/Chicago"}).format(new Date(a.starts_at))===v):db.appointments;
+ $("#apptList").innerHTML=apptRows(list)}
+function custRows(list){if(!list.length)return '<p class="note">Không tìm thấy khách nào khớp.</p>';
+ return '<table><tr><th>Khách</th><th>Thợ quen</th><th>Lần cuối</th><th>Số lần</th><th>Đã chi</th><th>Nhận tin</th><th>Ghi chú</th><th></th></tr>'+
+ list.map(c=>'<tr><td><b>'+esc(c.name)+'</b><br><span class="note">'+esc(c.phone)+'</span></td><td>'+esc(tech(c.pref_tech_id)?.name||"—")+'</td><td>'+(c.last_visit_days>=45?'<span class="pill red">'+c.last_visit_days+' ngày</span>':c.last_visit_days+" ngày")+'</td><td>'+c.visits+'</td><td>'+money(c.spent)+'</td><td>'+(c.sms_opt_in?'<span class="pill green">Opt-in</span>':'<span class="pill red">Chưa</span>')+'</td><td>'+esc(c.note)+'</td><td>'+(canManage()?'<button class="btn small" onclick="editCust(\''+c.id+'\')">Sửa</button> <button class="btn small" onclick="delCust(\''+c.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
+function filterCust(q){q=q.trim().toLowerCase();
+ $("#custList").innerHTML=custRows(db.customers.filter(c=>!q||c.name.toLowerCase().includes(q)||String(c.phone).includes(q)))}
+let reportDays=7;
+async function report(){$("#app").innerHTML='<div class="card"><h2>Báo cáo cho chủ tiệm</h2><p class="note">Đang tính từ dữ liệu thật của tiệm…</p></div>';
+ let r;try{r=await api("/api/report?days="+reportDays)}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ const a=r.appointments;
+ $("#app").innerHTML='<div class="card"><h2>Báo cáo '+(r.days===7?"7 ngày qua":"30 ngày qua")+'</h2>'+
+ '<div style="display:flex;gap:8px"><button class="btn '+(reportDays===7?"primary":"")+'" onclick="reportDays=7;report()">7 ngày</button>'+
+ '<button class="btn '+(reportDays===30?"primary":"")+'" onclick="reportDays=30;report()">30 ngày</button></div></div>'+
+ '<div class="grid"><div class="card kpi"><b>'+money(r.revenue)+'</b><span>Doanh thu dịch vụ</span></div>'+
+ '<div class="card kpi"><b>'+money(r.tips)+'</b><span>Tiền tip</span></div>'+
+ '<div class="card kpi"><b>'+r.bills+'</b><span>Số bill · ticket trung bình '+money(r.avg_ticket)+'</span></div>'+
+ '<div class="card kpi"><b>'+r.queued_messages+'</b><span>Tin đang chờ gửi</span></div></div>'+
+ '<div class="two"><div class="card"><h2>Bill và lương theo thợ</h2>'+(r.by_tech.length?'<table><tr><th>Thợ</th><th>Bill</th><th>Doanh số</th><th>Tip</th><th>Lương nhận</th></tr>'+
+ r.by_tech.map(x=>'<tr><td><b>'+esc(x.name)+'</b> '+x.split_pct+'/'+(100-x.split_pct)+'</td><td>'+x.bills+'</td><td>'+money(x.sales)+'</td><td>'+money(x.tip)+'</td><td><b>'+money(x.pay)+'</b></td></tr>').join("")+'</table>':'<p class="note">Chưa có bill trong kỳ này.</p>')+'</div>'+
+ '<div class="card"><h2>Lịch hẹn trong kỳ</h2><table><tr><td>Đã xong</td><td><b>'+a.done+'</b></td></tr><tr><td>No-show</td><td><b>'+a.noshow+'</b></td></tr><tr><td>Đã hủy</td><td><b>'+a.cancelled+'</b></td></tr><tr><td>Sắp tới (đã đặt/đã xác nhận)</td><td><b>'+a.upcoming+'</b></td></tr></table>'+
+ '<h2 style="margin-top:16px">Khách lặn cần kéo ('+r.lapsed_count+')</h2>'+(r.lapsed.length?'<table><tr><th>Khách</th><th>Lặn</th><th>Nhận tin</th></tr>'+
+ r.lapsed.slice(0,10).map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+c.last_visit_days+' ngày</td><td>'+(c.sms_opt_in?'<span class="pill green">Được gửi</span>':'<span class="pill red">Chưa opt-in</span>')+'</td></tr>').join("")+'</table>':'<p class="note">Không có khách lặn từ 45 ngày.</p>')+'</div></div>'}
+async function staff(){$("#app").innerHTML='<div class="card"><h2>Nhân viên</h2><p class="note">Đang tải…</p></div>';
+ let r;try{r=await api("/api/staff")}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ $("#app").innerHTML='<div class="card"><h2>Tạo tài khoản nhân viên</h2><form id="staffForm">'+
+ '<label>Tên nhân viên<input name="name" required></label><label>Email đăng nhập<input name="email" type="email" required></label>'+
+ '<label>Mật khẩu tạm (từ 8 ký tự)<input name="password" type="password" required></label>'+
+ '<label>Vai trò<select name="role"><option value="receptionist">Lễ tân</option><option value="tech">Thợ</option></select></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Tạo tài khoản</button></label></form>'+
+ '<p class="note">Lễ tân: đặt lịch, chia turn, checkout, xem báo cáo; không quản lý tài khoản. Thợ: xem lịch và hàng chờ; không xem lương người khác, không xuất CSV, không sửa dịch vụ/hồ sơ. Nhân viên nên đổi mật khẩu tạm trong tab Tài khoản ngay lần đầu đăng nhập.</p></div>'+
+ '<div class="card"><h2>Tài khoản của tiệm ('+r.staff.length+')</h2><table><tr><th>Tên</th><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr>'+
+ r.staff.map(u=>'<tr><td><b>'+esc(u.name)+'</b></td><td>'+esc(u.email)+'</td><td>'+roleName(u.role)+'</td><td>'+(u.active?'<span class="pill green">Đang hoạt động</span>':'<span class="pill red">Đã khóa</span>')+'</td><td>'+
+ (u.role==="owner"?"":'<button class="btn small" onclick="toggleStaff(\''+u.id+'\','+(u.active?0:1)+')">'+(u.active?"Khóa":"Mở khóa")+'</button> '+
+ '<button class="btn small" onclick="resetStaffPw(\''+u.id+'\',\''+esc(u.name)+'\')">Đặt lại mật khẩu</button> '+
+ '<button class="btn small" onclick="resetStaffToken(\''+u.id+'\',\''+esc(u.name)+'\')">Tạo mã đặt lại</button>')+'</td></tr>').join("")+'</table></div>';
+ $("#staffForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/staff",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}))};
+}
+function toggleStaff(id,active){if(confirm(active?"Mở khóa tài khoản này?":"Khóa tài khoản này? Nhân viên sẽ bị đăng xuất ngay."))act(()=>api("/api/staff/"+id,{method:"PATCH",body:JSON.stringify({active:!!active})}))}
+function resetStaffPw(id,name){const pw=prompt("Mật khẩu mới cho "+name+" (từ 8 ký tự)");if(!pw)return;
+ act(async()=>{await api("/api/staff/"+id+"/reset-password",{method:"POST",body:JSON.stringify({new_password:pw})});alert("Đã đặt lại mật khẩu cho "+name+".")})}
+function resetStaffToken(id,name){act(async()=>{const r=await api("/api/staff/"+id+"/reset-token",{method:"POST",body:"{}"});
+ prompt("Mã đặt lại cho "+name+" (hết hạn sau 60 phút). Đưa mã này cho nhân viên nhập ở màn hình đăng nhập:",r.token)})}
+async function audit(){$("#app").innerHTML='<div class="card"><h2>Nhật ký thao tác</h2><p class="note">Đang tải…</p></div>';
+ let r;try{r=await api("/api/audit")}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ $("#app").innerHTML='<div class="card"><h2>Nhật ký thao tác ('+r.entries.length+' gần nhất)</h2>'+
+ (r.entries.length?'<table><tr><th>Thời gian</th><th>Người làm</th><th>Thao tác</th><th>Chi tiết</th></tr>'+
+ r.entries.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString("vi-VN"))+'</td><td>'+esc(x.actor_name)+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.detail)+'</td></tr>').join("")+'</table>':'<p class="note">Chưa có thao tác nào được ghi.</p>')+'</div>'}
+function account(){
+ $("#app").innerHTML='<div class="card login" style="margin:0"><h2>Tài khoản của tôi</h2>'+
+ '<p class="note">'+esc(me.name)+' · '+esc(me.email)+' · '+roleName(me.role)+' · '+esc(me.salonName)+'</p>'+
+ '<form id="pwForm" style="grid-template-columns:1fr"><label>Mật khẩu hiện tại<input name="current_password" type="password" required></label>'+
+ '<label>Mật khẩu mới (từ 8 ký tự)<input name="new_password" type="password" required></label>'+
+ '<button class="btn primary">Đổi mật khẩu</button></form>'+
+ '<p class="note">Đổi xong các phiên đăng nhập khác bị thu hồi. Quên mật khẩu: nhờ chủ tiệm đặt lại trong tab Nhân viên; khi lên VPS và cấu hình SMTP, mã đặt lại sẽ gửi qua email.</p></div>';
+ $("#pwForm").onsubmit=e=>{e.preventDefault();act(async()=>{await api("/api/change-password",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});alert("Đã đổi mật khẩu.")})};
+}
 function runReminders(){act(async()=>{const r=await api("/api/reminders/run",{method:"POST",body:"{}"});alert("Đã xếp thêm "+r.queued+" tin nhắc hẹn.")})}
 function saveTz(){act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify({timezone:$("#tzSel").value})}))}
 function queueWinback(id){act(()=>api("/api/winback/"+id,{method:"POST",body:"{}"}))}
