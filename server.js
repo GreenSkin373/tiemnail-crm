@@ -8,6 +8,13 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const PORT = process.env.PORT || 8787;
+const VERSION = "2.2.2";
+// CSP tối thiểu: giao diện hiện dùng inline script/style nên chưa siết script-src/style-src
+// (siết sẽ phá app); vẫn chặn nhúng iframe, object/plugin và đổi base URL.
+const CSP = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'";
+const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP,
+  "Cache-Control": "private, no-store" };
 const DB_PATH = process.env.DB_PATH || (process.env.VERCEL ? "/tmp/tiemnail-demo.db" : path.join(__dirname, "tiemnail.db"));
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
@@ -150,7 +157,9 @@ if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lo
     ["Nicole Garcia", "(832) 555-0175", "Anna", 45, 7, 455, 1, "Fill mỗi 3 tuần"],
   ]) { const cid = id("cus_"); custs[name] = cid; custIns.run(cid, salonId, name, phone, techs[pref] || "", last, visits, spent, opt, note, Date.now() - last * 86400000); }
   const apptIns = db.prepare("INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
-  const t1 = Date.now() + 23 * 3600 * 1000, t2 = Date.now() + 49 * 3600 * 1000;
+  // Lịch mẫu luôn vào giờ mở cửa ban ngày của tiệm (10:00 ngày mai, 14:00 ngày kia giờ Chicago),
+  // không rơi vào 1:41 AM tùy giờ seed.
+  const t1 = daytimeSeedMs(1, 10), t2 = daytimeSeedMs(2, 14);
   apptIns.run(id("appt_"), salonId, custs["Sarah Miller"], "", svc["Acrylic fill"], techs["Anna"], fmtWhen(t1, "America/Chicago"), t1, t1 + 60 * 60000, "confirmed", 15, now());
   apptIns.run(id("appt_"), salonId, custs["Emily Johnson"], "", svc["Acrylic full set"], techs["Mai"], fmtWhen(t2, "America/Chicago"), t2, t2 + 90 * 60000, "confirmed", 20, now());
   const qIns = db.prepare("INSERT INTO queue(id,salon_id,customer_name,service_id,request_tech_id,created_at) VALUES(?,?,?,?,?,?)");
@@ -164,20 +173,66 @@ if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lo
 }
 
 function json(res, code, obj) {
+  // API (kể cả công khai) không cache: dữ liệu tiệm không nằm lại ở proxy/trình duyệt dùng chung.
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "private, no-store", "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
   res.end(JSON.stringify(obj));
 }
 function readBody(req, limit = 1024 * 1024) {
   return new Promise((resolve) => {
-    let data = "", tooLarge = false;
-    req.on("data", c => { data += c; if (data.length > limit) tooLarge = true; });
+    const chunks = []; let size = 0, tooLarge = false;
+    req.on("data", c => {
+      size += c.length; // đếm byte thật, không đếm ký tự
+      if (size > limit) { tooLarge = true; chunks.length = 0; return; } // vượt trần: ngừng tích lũy, chỉ xả hết luồng
+      if (!tooLarge) chunks.push(c);
+    });
     req.on("end", () => {
       if (tooLarge) return resolve({ __too_large: true });
-      try { resolve(JSON.parse(data || "{}")); } catch { resolve({}); }
+      const text = Buffer.concat(chunks).toString("utf8").trim();
+      if (!text) return resolve({});
+      try {
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return resolve({ __invalid_json: true });
+        resolve(parsed);
+      } catch { resolve({ __invalid_json: true }); }
     });
-    req.on("error", () => resolve({}));
+    req.on("error", () => resolve({ __invalid_json: true }));
   });
+}
+// Trả true nếu body lỗi và đã trả lời. lang "en" cho trang khách, còn lại tiếng Việt cho chủ tiệm.
+function bodyError(res, b, lang = "vi", photoContext = false) {
+  if (b && b.__too_large) {
+    json(res, 413, { error: lang === "en"
+      ? (photoContext ? "Inspiration photos are too large. Please use smaller photos." : "Request is too large. Please try again with less data.")
+      : (photoContext ? "Ảnh quá lớn. Nén ảnh xuống dưới 1,5 MB rồi thử lại." : "Dữ liệu gửi lên quá lớn. Giảm bớt nội dung rồi thử lại.") });
+    return true;
+  }
+  if (b && b.__invalid_json) {
+    json(res, 400, { error: lang === "en" ? "Request data is not valid. Please reload and try again."
+      : "Dữ liệu gửi lên không đọc được. Tải lại trang rồi thử lại." });
+    return true;
+  }
+  return false;
+}
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+function validDateStr(x) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(x || ""))) return false;
+  const [y, mo, d] = String(x).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+function fmtClockMin(min) {
+  const m = ((Math.round(+min) || 0) % 1440 + 1440) % 1440;
+  const h24 = Math.floor(m / 60), mm = String(m % 60).padStart(2, "0");
+  const suffix = h24 >= 12 ? "PM" : "AM", h = h24 % 12 || 12;
+  return `${h}:${mm} ${suffix}`;
+}
+function daytimeSeedMs(daysAhead, hour) {
+  const tz = "America/Chicago";
+  const [y, mo, d] = salonDateStr(tz).split("-").map(Number);
+  const target = new Date(Date.UTC(y, mo - 1, d + daysAhead));
+  return epochFromZoned(tz, target.getUTCFullYear(), target.getUTCMonth() + 1, target.getUTCDate(), hour, 0);
 }
 function readRawBody(req, limit = 1024 * 1024) {
   return new Promise((resolve) => {
@@ -300,9 +355,9 @@ function runReminders(nowMs = Date.now()) {
   const rows = db.prepare(`SELECT a.*, s.name salon_name, s.timezone tz, c.name customer_name, c.sms_opt_in,
       sv.name service_name, t.name tech_name
     FROM appointments a JOIN salons s ON s.id=a.salon_id
-    LEFT JOIN customers c ON c.id=a.customer_id
-    LEFT JOIN services sv ON sv.id=a.service_id
-    LEFT JOIN techs t ON t.id=a.tech_id
+    LEFT JOIN customers c ON c.id=a.customer_id AND c.salon_id=a.salon_id
+    LEFT JOIN services sv ON sv.id=a.service_id AND sv.salon_id=a.salon_id
+    LEFT JOIN techs t ON t.id=a.tech_id AND t.salon_id=a.salon_id
     WHERE a.starts_at IS NOT NULL AND a.starts_at > ? AND a.status IN ('booked','confirmed')`).all(nowMs);
   let queued = 0;
   for (const a of rows) {
@@ -512,7 +567,7 @@ async function sendQueuedMessages(salonId, limit = 50) {
     return { configured: false, sent: 0, failed: 0, skipped: 0,
       message: "Chưa cấu hình Twilio — tin vẫn nằm hàng đợi, chưa gửi thật." };
   const rows = db.prepare(`SELECT m.*, c.phone cust_phone, c.sms_opt_in FROM messages m
-    LEFT JOIN customers c ON c.id=m.customer_id
+    LEFT JOIN customers c ON c.id=m.customer_id AND c.salon_id=m.salon_id
     WHERE m.salon_id=? AND m.status='queued' AND COALESCE(m.direction,'out')='out'
     ORDER BY m.created_at ASC LIMIT ?`).all(salonId, limit);
   let sent = 0, failed = 0, skipped = 0;
@@ -550,6 +605,8 @@ addColumn("salons", "quiet_end_min", "quiet_end_min INTEGER NOT NULL DEFAULT 480
 addColumn("salons", "open_min", "open_min INTEGER NOT NULL DEFAULT 540");
 addColumn("salons", "close_min", "close_min INTEGER NOT NULL DEFAULT 1140");
 addColumn("salons", "salon_phone", "salon_phone TEXT DEFAULT ''");
+// Số demo hư cấu (555) để trang khách mẫu hiện điện thoại/giờ mở cửa; tiệm thật tự sửa trong Cài đặt.
+try { db.prepare("UPDATE salons SET salon_phone='(713) 555-0199' WHERE slug='lotus-nail-spa' AND (salon_phone='' OR salon_phone IS NULL)").run(); } catch {}
 addColumn("messages", "phone", "phone TEXT DEFAULT ''");
 addColumn("messages", "direction", "direction TEXT NOT NULL DEFAULT 'out'");
 addColumn("messages", "read_at", "read_at INTEGER");
@@ -738,8 +795,8 @@ async function offerWaitlistForSlot(salon, freed, base) {
     .run(offerId, salon.id, w.id, freed.id, freed.tech_id, freed.service_id, freed.starts_at, endsAt,
       sha256(token), Date.now() + 30 * 60000, Date.now());
   db.prepare("UPDATE waitlist SET status='offered' WHERE id=?").run(w.id);
-  const svc = db.prepare("SELECT name FROM services WHERE id=?").get(freed.service_id);
-  const tech = db.prepare("SELECT name FROM techs WHERE id=?").get(freed.tech_id);
+  const svc = db.prepare("SELECT name FROM services WHERE id=? AND salon_id=?").get(freed.service_id, salon.id);
+  const tech = db.prepare("SELECT name FROM techs WHERE id=? AND salon_id=?").get(freed.tech_id, salon.id);
   const link = (base || "") + "/waitlist/" + token;
   const body = `Hi ${w.name.split(" ")[0]}, good news from ${salon.name.replace(" (demo)", "")}! A spot just opened: ` +
     `${svc?.name || "appointment"}${tech ? " with " + tech.name : ""} on ${fmtWhen(freed.starts_at, salon.timezone)}. ` +
@@ -838,7 +895,7 @@ function leakAudit(salonId) {
   const smsConfigured = !!twilioConfig(salonId);
   const items = [
     { key: "empty_chairs", title: "Ghế trống giờ thấp điểm (T2–T5, 9h–16h, 7 ngày tới)",
-      detail: `${emptyHours.toFixed(1)} ghế-giờ trống trên ${capacityHours.toFixed(0)} ghế-giờ có thợ`,
+      detail: `${String(Math.round(emptyHours * 10) / 10).replace(/\.0$/, "")} ghế-giờ trống trên ${capacityHours.toFixed(0)} ghế-giờ có thợ`,
       gross_usd: Math.round(emptyHours * chairHourValue),
       realistic_usd: Math.round(emptyHours * chairHourValue * 0.1),
       assumption: "Lấp được 10% ghế trống bằng đặt online + tin kéo khách giờ thấp điểm; 1 ghế-giờ ≈ 1 hóa đơn trung bình.",
@@ -1100,8 +1157,8 @@ function adIdeas(salon, base) {
       budget: "Gợi ý 10–20 USD/ngày trong 7 ngày trước lễ, tắt khi lịch đã kín.",
       copy: `Holiday nails fill fast at ${name} 🎉 Reserve your chair early and arrive photo-ready: ${link}` },
     { title: "Kéo khách cũ quay lại (khách đã đồng ý nhận tin)", channel: "SMS/Facebook tùy chọn",
-      audience: "Khách lặn 45+ ngày đã opt-in trong CRM; không nhắn khách chưa đồng ý.",
-      budget: "Không cần ngân sách quảng cáo nếu dùng tin nhắn đã opt-in; chi phí SMS theo Twilio của tiệm.",
+      audience: "Khách lặn 45+ ngày đã đồng ý nhận tin trong CRM; không nhắn khách chưa đồng ý.",
+      budget: "Không cần ngân sách quảng cáo nếu dùng tin nhắn đã đồng ý nhận tin; chi phí SMS theo Twilio của tiệm.",
       copy: `Hi, we miss you at ${name}! Your next fresh set is waiting — pick a weekday time here: ${link} Reply STOP to opt out.` },
   ];
 }
@@ -1554,8 +1611,9 @@ function v22Metrics(salonId) {
   const since30 = Date.now() - 30 * 86400000;
   const groups = db.prepare(`SELECT COUNT(*) c FROM booking_groups WHERE salon_id=?
     AND party_size>1 AND starts_at>=?`).get(salonId, since30).c;
+  // held = tiền cọc tiệm ĐÃ nhận và còn đang giữ (đã trả + chờ hoàn). Cọc pending chưa nhận, tách riêng dưới.
   const held = db.prepare(`SELECT COALESCE(SUM(deposit_amount),0) s FROM appointments
-    WHERE salon_id=? AND deposit_status IN ('pending','paid','refund_pending')
+    WHERE salon_id=? AND deposit_status IN ('paid','refund_pending')
     AND status IN ('booked','confirmed')`).get(salonId).s;
   const pending = db.prepare(`SELECT COUNT(*) c,COALESCE(SUM(deposit_amount),0) s FROM appointments
     WHERE salon_id=? AND deposit_status='pending' AND status IN ('booked','confirmed')`).get(salonId);
@@ -1741,7 +1799,7 @@ async function createOnlineBooking(salon, b, req) {
   const name = String(b.name || "").trim();
   const phoneNorm = normPhone(b.phone);
   if (!name) throw httpError(400, "Please enter your name.");
-  if (phoneNorm.length < 7) throw httpError(400, "Please enter a valid phone number.");
+  if (phoneNorm.length < 10) throw httpError(400, "Please enter a valid 10-digit mobile phone number.");
   const rawGuests = Array.isArray(b.guests) && b.guests.length ? b.guests
     : [{ name, service_id: b.service_id, tech_id: b.tech_id || "" }];
   const guests = normalizeGuests(salon, rawGuests);
@@ -1753,6 +1811,8 @@ async function createOnlineBooking(salon, b, req) {
   if (startsAt > Date.now() + salon.booking_max_days * 86400000)
     throw httpError(400, `Please book within ${salon.booking_max_days} days.`);
   const photos = validatePhotos(b.photos, b.photo_consent);
+  if (b.mode !== undefined && !["parallel", "sequential"].includes(b.mode))
+    throw httpError(400, "Booking mode must be together (parallel) or back-to-back (sequential).");
   const mode = b.mode === "sequential" ? "sequential" : "parallel";
   const estimate = depositEstimateForGuests(salon, guests, phoneNorm);
   let result, groupRow;
@@ -1861,18 +1921,29 @@ function salonState(salonId, role, userId = "") {
   const appointments = q("SELECT * FROM appointments WHERE salon_id=? ORDER BY COALESCE(starts_at, 9999999999999) ASC");
   const queue = q("SELECT * FROM queue WHERE salon_id=? ORDER BY created_at ASC")
     .map(x => ({ ...x, wait_mins: Math.max(0, Math.round((Date.now() - x.created_at) / 60000)) }));
-  const tickets = q("SELECT * FROM tickets WHERE salon_id=? ORDER BY created_at DESC");
-  const liveTickets = tickets.filter(k => !k.voided_at);
+  const salonFullEarly = db.prepare("SELECT * FROM salons WHERE id=?").get(salonId);
+  const meRowEarly = userId ? db.prepare("SELECT tech_id FROM users WHERE id=?").get(userId) : null;
+  const myTechIdEarly = meRowEarly?.tech_id || "";
+  const allTickets = q("SELECT * FROM tickets WHERE salon_id=? ORDER BY created_at DESC");
+  // Thợ chỉ nhận hóa đơn của chính mình trong state, không nhận doanh thu toàn tiệm.
+  const tickets = role === "tech" ? allTickets.filter(k => myTechIdEarly && k.tech_id === myTechIdEarly) : allTickets;
+  const liveTickets = allTickets.filter(k => !k.voided_at);
   const salonRow = db.prepare("SELECT timezone FROM salons WHERE id=?").get(salonId);
   const todayTickets = liveTickets.filter(k => salonDateStr(salonRow?.timezone, Date.parse(k.created_at)) === todayStr);
   const messages = role === "tech" ? [] : q("SELECT * FROM messages WHERE salon_id=? ORDER BY created_at DESC LIMIT 50");
-  if (role === "tech") for (const c of customers) c.phone = ""; // thợ không xem số điện thoại khách
+  if (role === "tech") {
+    // Thợ không xem số điện thoại, tổng đã chi và ghi chú riêng của khách.
+    for (const c of customers) { c.phone = ""; delete c.spent; delete c.note; }
+    // Thợ chỉ thấy % ăn chia của mình, không thấy của thợ khác.
+    for (const t of techs) if (t.id !== myTechIdEarly) delete t.split_pct;
+  }
   const payroll = techs.map(t => {
     const mine = liveTickets.filter(k => k.tech_id === t.id);
     const sales = mine.reduce((a, k) => a + k.amount, 0);
     const tip = mine.reduce((a, k) => a + k.tip, 0);
-    const commission = sales * t.split_pct / 100;
-    return { tech_id: t.id, name: t.name, split_pct: t.split_pct, bills: mine.length, sales, tip, commission, pay: commission + tip };
+    const commission = money2(sales * t.split_pct / 100);
+    return { tech_id: t.id, name: t.name, split_pct: t.split_pct, bills: mine.length,
+      sales: money2(sales), tip: money2(tip), commission, pay: money2(commission + tip) };
   });
   const salonFull = db.prepare("SELECT * FROM salons WHERE id=?").get(salonId);
   ensureCatalog(salonFull);
@@ -1897,6 +1968,8 @@ function salonState(salonId, role, userId = "") {
       setup_done: salonFull?.setup_done ?? 0,
       booking_min_hours: salonFull?.booking_min_hours ?? 1, booking_max_days: salonFull?.booking_max_days ?? 30,
       timezone: salonFull?.timezone || "America/Chicago",
+      salon_phone: salonFull?.salon_phone || "", open_min: salonFull?.open_min ?? 540,
+      close_min: salonFull?.close_min ?? 1140,
       deposit: salonFull ? { ...depositPolicy(salonFull), policy_text_en: depositPolicyTextEn(salonFull) } : null },
     dashboard: {
       revenue: todayTickets.reduce((a, k) => a + k.amount, 0),
@@ -1905,6 +1978,10 @@ function salonState(salonId, role, userId = "") {
       lapsed: customers.filter(c => c.last_visit_days >= 45).length,
       upcoming: appointments.filter(a => ["booked", "confirmed"].includes(a.status)).length,
     } };
+  if (role === "tech") {
+    // Không gửi doanh thu/tip/số hóa đơn toàn tiệm cho tài khoản thợ.
+    delete state.dashboard.revenue; delete state.dashboard.tips; delete state.dashboard.bills;
+  }
 
   // --- v0.8: màn hình chủ — số liệu 5 giây, việc cần xử lý, so sánh kỳ ---
   const tz = salonRow?.timezone || "America/Chicago";
@@ -1917,8 +1994,9 @@ function salonState(salonId, role, userId = "") {
   const weekTickets = liveTickets.filter(k => Date.parse(k.created_at) >= Date.now() - 7*86400000);
   const payrollOf = (list) => techs.map(t => { const mine = list.filter(k=>k.tech_id===t.id);
     const sales = mine.reduce((a,k)=>a+k.amount,0), tip = mine.reduce((a,k)=>a+k.tip,0);
-    const commission = sales*t.split_pct/100;
-    return { tech_id:t.id, name:t.name, split_pct:t.split_pct, bills:mine.length, sales, tip, commission, pay:commission+tip }; });
+    const commission = money2(sales*t.split_pct/100);
+    return { tech_id:t.id, name:t.name, split_pct:t.split_pct, bills:mine.length,
+      sales:money2(sales), tip:money2(tip), commission, pay:money2(commission+tip) }; });
   const activeTechs = techs.filter(t=>t.status!=="off");
   const busyTechs = techs.filter(t=>t.status==="busy");
   const freeTechs = techs.filter(t=>t.status==="free")
@@ -1948,7 +2026,9 @@ function salonState(salonId, role, userId = "") {
   if (rebookDue.length) alerts.push({ level:"green", tab:"customers", text: rebookDue.length + " khách quen sắp đến chu kỳ đặt lại" });
   if (queuedMsgs) alerts.push({ level:"gold", tab:"winback", text: queuedMsgs + " tin đang chờ gửi (chưa nối SMS thật)" });
   if (noshow7) alerts.push({ level:"red", tab:"appointments", text: noshow7 + " no-show trong 7 ngày qua" });
-  const onlineToday = appointments.filter(a=>a.source==="online" && a.starts_at && dayKey(a.starts_at)===todayStr && ["booked","confirmed"].includes(a.status)).length;
+  // online_today = lịch online ĐƯỢC TẠO hôm nay (giờ tiệm), bất kể ngày hẹn là hôm nay hay ngày sau.
+  const onlineToday = appointments.filter(a=>a.source==="online" && a.created_at &&
+    dayKey(Date.parse(a.created_at))===todayStr).length;
   if (onlineToday) alerts.push({ level:"green", tab:"appointments", text: onlineToday + " lịch đặt online hôm nay" });
   if (!(salonFull?.google_review_url || "").trim()) alerts.push({ level:"gold", tab:"setup",
     text: "Chưa có link review Google — tin xin review chưa kèm link để khách bấm" });
@@ -2054,11 +2134,21 @@ const handler = async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
   try {
+    if (p === "/favicon.ico" || p === "/favicon.svg") {
+      res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": CSP });
+      return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#6E2447"/><text x="32" y="44" font-family="Arial,sans-serif" font-size="34" font-weight="700" fill="#fff" text-anchor="middle">N</text></svg>`);
+    }
+    if (p === "/robots.txt") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff" });
+      return res.end("User-agent: *\nDisallow: /api/\nAllow: /book/\n");
+    }
     if (p === "/" || p === "/index.html") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
+      res.writeHead(200, HTML_HEADERS);
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "2.2.1" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: VERSION });
     // --- v2.1: font Be Vietnam Pro nhúng trong repo (OFL), không phụ thuộc mạng ngoài ---
     if (p === "/fonts.css" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=31536000, immutable",
@@ -2073,13 +2163,14 @@ const handler = async (req, res) => {
     }
     // --- v0.9: trang đặt lịch online công khai (tiếng Anh cho khách cuối) ---
     if (/^\/(api\/)?book\/[^/]+$/.test(p)) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
+      // X-Frame-Options DENY: trang khách không nhúng iframe ở đâu, chặn clickjacking.
+      res.writeHead(200, HTML_HEADERS);
       return res.end(fs.readFileSync(path.join(__dirname, "public", "book.html")));
     }
     // --- v1.1: khách xác nhận chỗ từ danh sách chờ (link trong SMS, hạn 30 phút) ---
     const wlPage = p.match(/^\/(?:api\/)?waitlist\/([a-f0-9]{32,})$/);
     if (wlPage && req.method === "GET") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
+      res.writeHead(200, HTML_HEADERS);
       return res.end(waitlistConfirmPage(wlPage[1]));
     }
     const wlApi = p.match(/^\/api\/public\/waitlist-offer\/([a-f0-9]{32,})(\/confirm|\/decline)?$/);
@@ -2189,11 +2280,12 @@ const handler = async (req, res) => {
       if (pubExtra[2] === "group-availability" && req.method === "POST") {
         if (!salon.online_enabled) return json(res, 403, { error: "Online booking is currently turned off for this salon." });
         const b = await readBody(req);
+        if (bodyError(res, b, "en")) return;
         const rlKey = "group-avail|" + (req.socket.remoteAddress || "?") + "|" + salon.id;
         if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many requests. Please wait a few minutes." });
         try {
           const dateStr = String(b.date || "");
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw httpError(400, "Please pick a date.");
+          if (!validDateStr(dateStr)) throw httpError(400, "Please pick a valid date.");
           const todayStr = salonDateStr(salon.timezone);
           const maxStr = salonDateStr(salon.timezone, Date.now() + salon.booking_max_days * 86400000);
           if (dateStr < todayStr || dateStr > maxStr)
@@ -2207,9 +2299,9 @@ const handler = async (req, res) => {
       if (pubExtra[2] === "book-group" && req.method === "POST") {
         if (!salon.online_enabled) return json(res, 403, { error: "Online booking is currently turned off for this salon." });
         const b = await readBody(req, 6 * 1024 * 1024);
+        if (bodyError(res, b, "en", true)) return;
         const rlKey = "book-group|" + (req.socket.remoteAddress || "?") + "|" + normPhone(b.phone);
         if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many booking attempts. Please wait a few minutes or call the salon." });
-        if (b.__too_large) { loginFailed(rlKey); return json(res, 413, { error: "Inspiration photos are too large. Please use smaller photos." }); }
         try { return json(res, 201, await createOnlineBooking(salon, b, req)); }
         catch (e) { loginFailed(rlKey); return json(res, e.status || 400, { error: e.message }); }
       }
@@ -2223,6 +2315,8 @@ const handler = async (req, res) => {
         ensureCatalog(salon);
         // Chỉ thông tin công khai: tên tiệm, dịch vụ, mẫu/gói đang hiện, tên thợ. Không khách/lương/doanh thu.
         return json(res, 200, { salon_name: salon.name.replace(" (demo)", ""), timezone: salon.timezone,
+          salon_phone: salon.salon_phone || "", open_min: salon.open_min ?? 540, close_min: salon.close_min ?? 1140,
+          hours_text: fmtClockMin(salon.open_min ?? 540) + " – " + fmtClockMin(salon.close_min ?? 1140),
           online_enabled: !!salon.online_enabled, booking_min_hours: salon.booking_min_hours, booking_max_days: salon.booking_max_days,
           deposit: { ...depositPolicy(salon), policy_text: depositPolicyTextEn(salon),
             payment_url: depositPolicy(salon).payment_url },
@@ -2238,7 +2332,7 @@ const handler = async (req, res) => {
         const service = db.prepare("SELECT * FROM services WHERE id=? AND salon_id=?").get(url.searchParams.get("service_id") || "", salon.id);
         const dateStr = url.searchParams.get("date") || "";
         if (!service) return json(res, 404, { error: "Service not found." });
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return json(res, 400, { error: "Please pick a date." });
+        if (!validDateStr(dateStr)) return json(res, 400, { error: "Please pick a valid date." });
         const todayStr = salonDateStr(salon.timezone);
         const maxStr = salonDateStr(salon.timezone, Date.now() + salon.booking_max_days * 86400000);
         if (dateStr < todayStr || dateStr > maxStr)
@@ -2254,14 +2348,15 @@ const handler = async (req, res) => {
       if (pub[2] === "/book" && req.method === "POST") {
         if (!salon.online_enabled) return json(res, 403, { error: "Online booking is currently turned off for this salon." });
         const b = await readBody(req, 6 * 1024 * 1024);
+        if (bodyError(res, b, "en", true)) return;
         const rlKey = "book|" + (req.socket.remoteAddress || "?") + "|" + normPhone(b.phone);
         if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many booking attempts. Please wait a few minutes or call the salon." });
-        if (b.__too_large) { loginFailed(rlKey); return json(res, 413, { error: "Inspiration photos are too large. Please use smaller photos." }); }
         try { return json(res, 201, await createOnlineBooking(salon, b, req)); }
         catch (e) { loginFailed(rlKey); return json(res, e.status || 400, { error: e.message }); }
       }
       if (pub[2] === "/waitlist" && req.method === "POST") {
         const b = await readBody(req);
+        if (bodyError(res, b, "en")) return;
         const name = String(b.name || "").trim();
         const phoneNorm = normPhone(b.phone);
         const rlKey = "waitlist|" + (req.socket.remoteAddress || "?") + "|" + phoneNorm;
@@ -2274,7 +2369,8 @@ const handler = async (req, res) => {
         if (b.service_id && !service) return fail(404, "Service not found.");
         const techRow = b.tech_id ? db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.tech_id, salon.id) : null;
         if (b.tech_id && !techRow) return fail(404, "Technician not found.");
-        const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(b.date || "") ? b.date : "";
+        if (b.date && !validDateStr(b.date)) return fail(400, "Please pick a valid date.");
+        const dateStr = b.date || "";
         const existing = customerByPhone(salon.id, phoneNorm);
         const wid = id("wl_");
         db.prepare(`INSERT INTO waitlist(id,salon_id,customer_id,name,phone,service_id,tech_id,date_str,window_start_min,window_end_min,status,source,sms_opt_in,created_at)
@@ -2353,9 +2449,12 @@ const handler = async (req, res) => {
     }
     if (p === "/api/register" && req.method === "POST") {
       const b = await readBody(req);
-      if (!b.salonName || !b.email || !b.password || b.password.length < 8)
-        return json(res, 400, { error: "Cần tên tiệm, email và mật khẩu từ 8 ký tự." });
-      if (db.prepare("SELECT id FROM users WHERE email=?").get(b.email.toLowerCase()))
+      if (bodyError(res, b)) return;
+      b.salonName = String(b.salonName || "").trim();
+      b.email = String(b.email || "").trim().toLowerCase();
+      if (!b.salonName || !EMAIL_RE.test(b.email) || typeof b.password !== "string" || b.password.length < 8)
+        return json(res, 400, { error: "Cần tên tiệm, email hợp lệ (ví dụ: chu@tiem.com) và mật khẩu từ 8 ký tự." });
+      if (db.prepare("SELECT id FROM users WHERE email=?").get(b.email))
         return json(res, 409, { error: "Email đã có tài khoản." });
       const salonId = id("sal_"), userId = id("usr_");
       const slug = slugify(b.salonName);
@@ -2366,6 +2465,7 @@ const handler = async (req, res) => {
     }
     if (p === "/api/login" && req.method === "POST") {
       const b = await readBody(req);
+      if (bodyError(res, b)) return;
       const rlKey = (req.socket.remoteAddress || "?") + "|" + String(b.email || "").toLowerCase();
       if (loginBlocked(rlKey)) return json(res, 429, { error: "Đăng nhập sai quá nhiều lần. Chờ 15 phút rồi thử lại." });
       const u = db.prepare("SELECT u.*, s.name salon_name FROM users u JOIN salons s ON s.id=u.salon_id WHERE u.email=?")
@@ -2381,6 +2481,7 @@ const handler = async (req, res) => {
 
     if (p === "/api/forgot-password" && req.method === "POST") {
       const b = await readBody(req);
+      if (bodyError(res, b)) return;
       const u = db.prepare("SELECT id, active FROM users WHERE email=?").get(String(b.email || "").toLowerCase());
       if (u && u.active) makeResetToken(u.id);
       // Token chỉ gửi qua email khi SMTP đã cấu hình trên VPS; API công khai không bao giờ trả token.
@@ -2389,6 +2490,7 @@ const handler = async (req, res) => {
     }
     if (p === "/api/reset-password" && req.method === "POST") {
       const b = await readBody(req);
+      if (bodyError(res, b)) return;
       if (!b.token || !b.new_password || b.new_password.length < 8)
         return json(res, 400, { error: "Cần mã đặt lại và mật khẩu mới từ 8 ký tự." });
       const row = db.prepare("SELECT * FROM password_resets WHERE token_hash=?").get(sha256(String(b.token)));
@@ -2405,7 +2507,7 @@ const handler = async (req, res) => {
     if (!user) return json(res, 401, { error: "Chưa đăng nhập." });
     const S = user.salon_id;
     const b = req.method === "GET" ? {} : await readBody(req, p.startsWith("/api/catalog") ? 3 * 1024 * 1024 : 1024 * 1024);
-    if (b.__too_large) return json(res, 413, { error: "Ảnh quá lớn. Nén ảnh xuống dưới 1,5 MB rồi thử lại." });
+    if (bodyError(res, b, "vi", p.startsWith("/api/catalog"))) return;
 
     if (p === "/api/logout" && req.method === "POST") {
       db.prepare("DELETE FROM sessions WHERE token=?").run((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
@@ -2422,8 +2524,9 @@ const handler = async (req, res) => {
         (req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
       return json(res, 200, { ok: true });
     }
-    if (p === "/api/me") { const salon = db.prepare("SELECT timezone,slug,online_enabled,booking_min_hours,booking_max_days FROM salons WHERE id=?").get(S);
-      return json(res, 200, { name: user.name, email: user.email, role: user.role, salonName: user.salon_name,
+    if (p === "/api/me") { const salon = db.prepare("SELECT timezone,slug,online_enabled,booking_min_hours,booking_max_days,salon_phone,open_min,close_min FROM salons WHERE id=?").get(S);
+      return json(res, 200, { name: user.name, email: user.email, role: user.role, tech_id: user.tech_id || "", salonName: user.salon_name,
+        salon_phone: salon?.salon_phone || "", open_min: salon?.open_min ?? 540, close_min: salon?.close_min ?? 1140,
         timezone: salon?.timezone || "America/Chicago", slug: salon?.slug || "",
         online_enabled: salon?.online_enabled ?? 1, booking_min_hours: salon?.booking_min_hours ?? 1,
         booking_max_days: salon?.booking_max_days ?? 30 }); }
@@ -2445,10 +2548,17 @@ const handler = async (req, res) => {
           return json(res, 400, { error: "Link review Google phải bắt đầu bằng https:// và không chứa khoảng trắng." });
       }
       const setupDone = b.setup_done !== undefined ? (b.setup_done ? 1 : 0) : (cur.setup_done || 0);
-      db.prepare("UPDATE salons SET name=?,timezone=?,online_enabled=?,booking_min_hours=?,booking_max_days=?,google_review_url=?,setup_done=? WHERE id=?")
-        .run(name, timezone, online, minH, maxD, reviewUrl, setupDone, S);
+      const salonPhone = b.salon_phone !== undefined ? String(b.salon_phone || "").trim().slice(0, 32) : (cur.salon_phone || "");
+      if (salonPhone && normPhone(salonPhone).length < 10)
+        return json(res, 400, { error: "Số điện thoại tiệm cần ít nhất 10 số, hoặc để trống." });
+      const openMin = b.open_min !== undefined ? Math.round(+b.open_min) : (cur.open_min ?? 540);
+      const closeMin = b.close_min !== undefined ? Math.round(+b.close_min) : (cur.close_min ?? 1140);
+      if (!(openMin >= 0 && openMin <= 1439) || !(closeMin >= 0 && closeMin <= 1439) || closeMin <= openMin)
+        return json(res, 400, { error: "Giờ mở cửa phải trước giờ đóng cửa trong cùng một ngày." });
+      db.prepare("UPDATE salons SET name=?,timezone=?,online_enabled=?,booking_min_hours=?,booking_max_days=?,google_review_url=?,setup_done=?,salon_phone=?,open_min=?,close_min=? WHERE id=?")
+        .run(name, timezone, online, minH, maxD, reviewUrl, setupDone, salonPhone, openMin, closeMin, S);
       audit(user, "Đổi cài đặt tiệm", `online=${online} · đặt trước ${minH}h–${maxD} ngày · ${timezone}${reviewUrl ? " · đã có link review" : ""}`);
-      return json(res, 200, { ok: true, name, timezone, online_enabled: online, booking_min_hours: minH, booking_max_days: maxD, slug: cur.slug, google_review_url: reviewUrl, setup_done: setupDone });
+      return json(res, 200, { ok: true, name, timezone, online_enabled: online, booking_min_hours: minH, booking_max_days: maxD, slug: cur.slug, google_review_url: reviewUrl, setup_done: setupDone, salon_phone: salonPhone, open_min: openMin, close_min: closeMin });
     }
     m = p.match(/^\/api\/techs\/([^/]+)\/schedule$/);
     if (m && req.method === "PUT") {
@@ -2461,7 +2571,7 @@ const handler = async (req, res) => {
         if (!(d.weekday >= 0 && d.weekday <= 6) || !(d.start_min >= 0) || !(d.end_min <= 1440) || !(d.end_min > d.start_min))
           return json(res, 400, { error: "Giờ làm việc không hợp lệ: giờ kết thúc phải sau giờ bắt đầu." });
       }
-      for (const d of offs) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: "Ngày nghỉ không hợp lệ." });
+      for (const d of offs) if (!validDateStr(d)) return json(res, 400, { error: "Ngày nghỉ không hợp lệ." });
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM tech_schedules WHERE salon_id=? AND tech_id=?").run(S, m[1]);
@@ -2476,6 +2586,7 @@ const handler = async (req, res) => {
       return json(res, 200, { ok: true });
     }
     if (p === "/api/reminders/run" && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không chạy nhắc hẹn hàng loạt được." });
       return json(res, 200, { ok: true, queued: runReminders() });
     }
     if (p === "/api/state") return json(res, 200, salonState(S, user.role, user.id));
@@ -2521,7 +2632,7 @@ const handler = async (req, res) => {
       const item = db.prepare("SELECT * FROM catalog_items WHERE id=? AND salon_id=?").get(m[1], S);
       if (!item?.image_data) return json(res, 404, { error: "Không thấy ảnh mẫu." });
       res.writeHead(200, { "Content-Type": item.image_mime || "image/jpeg",
-        "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" });
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
       return res.end(item.image_data);
     }
     m = p.match(/^\/api\/catalog\/([^/]+)$/);
@@ -2648,7 +2759,7 @@ const handler = async (req, res) => {
         if (!["confirm_paid", "refund", "forfeit", "waive"].includes(b.action))
           return json(res, 400, { error: "Thao tác cọc không hợp lệ." });
         depositAction(rows, b.action);
-        const statuses = [...new Set(db.prepare("SELECT deposit_status FROM appointments WHERE group_id=?").all(m[1]).map(x => x.deposit_status))];
+        const statuses = [...new Set(db.prepare("SELECT deposit_status FROM appointments WHERE group_id=? AND salon_id=?").all(m[1], S).map(x => x.deposit_status))];
         db.prepare("UPDATE booking_groups SET deposit_status=? WHERE id=?")
           .run(statuses.length === 1 ? statuses[0] : "mixed", m[1]);
         audit(user, "Xử lý cọc lịch nhóm", `${group.lead_name} · $${group.deposit_total} · ${b.action}`);
@@ -2736,7 +2847,10 @@ const handler = async (req, res) => {
     }
     if (p === "/api/report" && req.method === "GET") {
       if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được báo cáo doanh thu/lương của tiệm." });
-      const days = url.searchParams.get("days") === "30" ? 30 : 7;
+      const daysParam = url.searchParams.get("days");
+      if (daysParam !== null && !["7", "30"].includes(daysParam))
+        return json(res, 400, { error: "Kỳ báo cáo chỉ là 7 hoặc 30 ngày." });
+      const days = daysParam === "30" ? 30 : 7;
       const cutoffMs = Date.now() - days * 24 * 3600 * 1000;
       const cutoffIso = new Date(cutoffMs).toISOString();
       const tickets = db.prepare("SELECT * FROM tickets WHERE salon_id=? AND created_at>=? AND voided_at IS NULL").all(S, cutoffIso);
@@ -2747,8 +2861,9 @@ const handler = async (req, res) => {
         const mine = tickets.filter(k => k.tech_id === t.id);
         const sales = mine.reduce((a, k) => a + k.amount, 0);
         const tip = mine.reduce((a, k) => a + k.tip, 0);
-        const commission = sales * t.split_pct / 100;
-        return { tech_id: t.id, name: t.name, split_pct: t.split_pct, bills: mine.length, sales, tip, commission, pay: commission + tip };
+        const commission = money2(sales * t.split_pct / 100);
+        return { tech_id: t.id, name: t.name, split_pct: t.split_pct, bills: mine.length,
+          sales: money2(sales), tip: money2(tip), commission, pay: money2(commission + tip) };
       }).filter(x => x.bills > 0);
       const appts = db.prepare("SELECT status, COUNT(*) c FROM appointments WHERE salon_id=? AND starts_at>=? AND starts_at<=? GROUP BY status")
         .all(S, cutoffMs, Date.now());
@@ -2759,7 +2874,7 @@ const handler = async (req, res) => {
         .map(c => ({ ...c, last_visit_days: lastVisitDays(c) })).filter(c => c.last_visit_days >= 45)
         .sort((a, b) => b.last_visit_days - a.last_visit_days);
       const queued = db.prepare("SELECT COUNT(*) c FROM messages WHERE salon_id=? AND status='queued'").get(S).c;
-      return json(res, 200, { days, revenue, tips, bills: tickets.length,
+      return json(res, 200, { days, revenue: money2(revenue), tips: money2(tips), bills: tickets.length,
         avg_ticket: tickets.length ? revenue / tickets.length : 0,
         by_tech: byTech,
         appointments: { done: apptCount("done"), noshow: apptCount("noshow"), cancelled: apptCount("cancelled"),
@@ -2773,28 +2888,43 @@ const handler = async (req, res) => {
     }
     if (p === "/api/customers" && req.method === "GET") {
       const q = "%" + String(url.searchParams.get("q") || "").trim() + "%";
-      return json(res, 200, { customers: db.prepare(
-        "SELECT * FROM customers WHERE salon_id=? AND (name LIKE ? OR phone LIKE ?)").all(S, q, q)
-        .map(c => ({ ...c, last_visit_days: lastVisitDays(c) })).sort((a, b) => b.last_visit_days - a.last_visit_days) });
+      // Thợ tìm theo tên thôi (không dò số điện thoại) và nhận bản đã che như salonState.
+      const rows = user.role === "tech"
+        ? db.prepare("SELECT * FROM customers WHERE salon_id=? AND name LIKE ?").all(S, q)
+        : db.prepare("SELECT * FROM customers WHERE salon_id=? AND (name LIKE ? OR phone LIKE ?)").all(S, q, q);
+      return json(res, 200, { customers: rows
+        .map(c => { const out = { ...c, last_visit_days: lastVisitDays(c) };
+          if (user.role === "tech") { out.phone = ""; delete out.spent; delete out.note; }
+          return out; })
+        .sort((a, b) => b.last_visit_days - a.last_visit_days) });
     }
 
 
     if (p === "/api/techs" && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không tạo được hồ sơ thợ mới." });
       if (!b.name) return json(res, 400, { error: "Thiếu tên thợ." });
+      const skills = Array.isArray(b.skills) ? b.skills.map(String) : [];
+      const validSkills = new Set(db.prepare("SELECT id FROM services WHERE salon_id=?").all(S).map(x => x.id));
+      if (skills.some(x => !validSkills.has(x)))
+        return json(res, 404, { error: "Có dịch vụ trong kỹ năng không thuộc tiệm này." });
       const tid = id("tech_");
       db.prepare("INSERT INTO techs(id,salon_id,name,skills,split_pct,turns_today,status) VALUES(?,?,?,?,?,0,'free')")
-        .run(tid, S, b.name, JSON.stringify(b.skills || []), Math.min(90, Math.max(10, +b.split_pct || 60)));
+        .run(tid, S, b.name, JSON.stringify(skills), Math.min(90, Math.max(10, +b.split_pct || 60)));
       audit(user, "Thêm thợ", b.name);
       return json(res, 201, { id: tid });
     }
     m = p.match(/^\/api\/techs\/([^/]+)\/status$/);
     if (m && req.method === "PATCH") {
+      if (user.role === "tech" && m[1] !== (user.tech_id || ""))
+        return json(res, 403, { error: "Thợ chỉ đổi trạng thái của chính mình." });
       if (!["free", "busy", "off"].includes(b.status)) return json(res, 400, { error: "Trạng thái không hợp lệ." });
       const r = db.prepare("UPDATE techs SET status=?, status_since=? WHERE id=? AND salon_id=?").run(b.status, Date.now(), m[1], S);
       return r.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: "Không thấy thợ." });
     }
     if (p === "/api/customers" && req.method === "POST") {
       if (!b.name) return json(res, 400, { error: "Thiếu tên khách." });
+      if (b.pref_tech_id && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.pref_tech_id, S))
+        return json(res, 404, { error: "Không thấy thợ quen trong tiệm này." });
       const cid = id("cus_");
       db.prepare(`INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note)
         VALUES(?,?,?,?,?,0,0,0,?,?)`).run(cid, S, b.name, b.phone || "", b.pref_tech_id || "", b.sms_opt_in ? 1 : 0, b.note || "");
@@ -2804,7 +2934,14 @@ const handler = async (req, res) => {
     if (p === "/api/appointments" && req.method === "POST") {
       if (!b.service_id || (!b.starts_at && !b.when_text)) return json(res, 400, { error: "Thiếu dịch vụ hoặc thời gian hẹn." });
       const service = db.prepare("SELECT * FROM services WHERE id=? AND salon_id=?").get(b.service_id, S);
-      if (!service) return json(res, 404, { error: "Không thấy dịch vụ." });
+      if (!service) return json(res, 404, { error: "Không thấy dịch vụ trong tiệm này." });
+      if (b.customer_id && !db.prepare("SELECT id FROM customers WHERE id=? AND salon_id=?").get(b.customer_id, S))
+        return json(res, 404, { error: "Không thấy khách trong tiệm này." });
+      if (b.tech_id && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.tech_id, S))
+        return json(res, 404, { error: "Không thấy thợ trong tiệm này." });
+      const depositAmt = b.deposit === undefined || b.deposit === "" ? 0 : Number(b.deposit);
+      if (!Number.isFinite(depositAmt) || depositAmt < 0 || depositAmt > 100000)
+        return json(res, 400, { error: "Tiền cọc phải là số từ 0 đến 100000 USD." });
       const salon = db.prepare("SELECT timezone FROM salons WHERE id=?").get(S);
       const tz = salon?.timezone || "America/Chicago";
       let startsAt = null, endsAt = null, whenText = b.when_text || "";
@@ -2827,7 +2964,7 @@ const handler = async (req, res) => {
       }
       const aid = id("appt_");
       db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at,deposit_amount,deposit_status)
-        VALUES(?,?,?,?,?,?,?,?,?,'booked',?,?,?,?)`).run(aid, S, b.customer_id || "", b.walkin_name || "", b.service_id, b.tech_id || "", whenText, startsAt, endsAt, +b.deposit || 0, now(), +b.deposit || 0, (+b.deposit || 0) > 0 ? "pending" : "not_required");
+        VALUES(?,?,?,?,?,?,?,?,?,'booked',?,?,?,?)`).run(aid, S, b.customer_id || "", b.walkin_name || "", b.service_id, b.tech_id || "", whenText, startsAt, endsAt, money2(depositAmt), now(), money2(depositAmt), depositAmt > 0 ? "pending" : "not_required");
       audit(user, "Đặt lịch hẹn", `${b.walkin_name || "khách"} · ${service.name} · ${whenText}`);
       const queued = runReminders();
       return json(res, 201, { id: aid, starts_at: startsAt, ends_at: endsAt, when_text: whenText, reminders_queued: queued });
@@ -2857,6 +2994,10 @@ const handler = async (req, res) => {
     }
     if (p === "/api/queue" && req.method === "POST") {
       if (!b.customer_name || !b.service_id) return json(res, 400, { error: "Thiếu tên khách hoặc dịch vụ." });
+      if (!db.prepare("SELECT id FROM services WHERE id=? AND salon_id=?").get(b.service_id, S))
+        return json(res, 404, { error: "Không thấy dịch vụ trong tiệm này." });
+      if (b.request_tech_id && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.request_tech_id, S))
+        return json(res, 404, { error: "Không thấy thợ được chỉ định trong tiệm này." });
       const qid = id("q_");
       db.prepare("INSERT INTO queue(id,salon_id,customer_name,service_id,request_tech_id,created_at) VALUES(?,?,?,?,?,?)")
         .run(qid, S, b.customer_name, b.service_id, b.request_tech_id || "", Date.now());
@@ -2879,7 +3020,7 @@ const handler = async (req, res) => {
       try {
         db.prepare("UPDATE techs SET turns_today=turns_today+1, status='busy', status_since=? WHERE id=?").run(Date.now(), t.id);
         db.prepare("DELETE FROM queue WHERE id=?").run(q.id);
-        const svcRow = db.prepare("SELECT mins FROM services WHERE id=?").get(q.service_id);
+        const svcRow = db.prepare("SELECT mins FROM services WHERE id=? AND salon_id=?").get(q.service_id, S);
         db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at)
           VALUES(?,?,'',?,?,?,'Walk-in · đang làm',?,?,'confirmed',0,?)`).run(id("appt_"), S, q.customer_name, q.service_id, t.id, Date.now(), Date.now() + (svcRow?.mins || 60) * 60000, now());
         db.exec("COMMIT");
@@ -2890,8 +3031,19 @@ const handler = async (req, res) => {
     if (p === "/api/tickets" && req.method === "POST") {
       if (!b.customer_name || !b.tech_id || !b.service_id) return json(res, 400, { error: "Thiếu khách, thợ hoặc dịch vụ." });
       const tech = db.prepare("SELECT * FROM techs WHERE id=? AND salon_id=?").get(b.tech_id, S);
-      if (!tech) return json(res, 404, { error: "Không thấy thợ." });
-      const amount = Math.max(0, +b.amount || 0), tip = Math.max(0, +b.tip || 0);
+      if (!tech) return json(res, 404, { error: "Không thấy thợ trong tiệm này." });
+      if (!db.prepare("SELECT id FROM services WHERE id=? AND salon_id=?").get(b.service_id, S))
+        return json(res, 404, { error: "Không thấy dịch vụ trong tiệm này." });
+      // Không clamp lặng: số tiền sai là báo 400 tiếng Việt để lễ tân nhập lại.
+      const amountRaw = typeof b.amount === "string" ? b.amount.trim() : b.amount;
+      const tipRaw = b.tip === undefined || b.tip === "" ? 0 : (typeof b.tip === "string" ? b.tip.trim() : b.tip);
+      const amountNum = amountRaw === "" || amountRaw === null || amountRaw === undefined ? NaN : Number(amountRaw);
+      const tipNum = tipRaw === "" || tipRaw === null ? NaN : Number(tipRaw);
+      if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > 100000)
+        return json(res, 400, { error: "Tiền dịch vụ phải là số lớn hơn 0 và không quá 100000 USD." });
+      if (!Number.isFinite(tipNum) || tipNum < 0 || tipNum > amountNum * 2)
+        return json(res, 400, { error: "Tiền tip phải là số từ 0 đến tối đa gấp đôi tiền dịch vụ." });
+      const amount = money2(amountNum), tip = money2(tipNum);
       let customer = null;
       if (b.customer_id) {
         customer = db.prepare("SELECT * FROM customers WHERE id=? AND salon_id=?").get(b.customer_id, S);
@@ -2938,14 +3090,27 @@ const handler = async (req, res) => {
     }
     m = p.match(/^\/api\/winback\/([^/]+)$/);
     if (m && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không gửi tin kéo khách lặn được." });
       const c = db.prepare("SELECT * FROM customers WHERE id=? AND salon_id=?").get(m[1], S);
       if (!c) return json(res, 404, { error: "Không thấy khách." });
       if (!c.sms_opt_in) return json(res, 403, { error: "Khách chưa đồng ý nhận tin marketing — hệ thống chặn gửi." });
+      const salonTz = db.prepare("SELECT timezone FROM salons WHERE id=?").get(S)?.timezone || "America/Chicago";
+      const todayStr = salonDateStr(salonTz);
+      const existing = db.prepare(`SELECT id,created_at FROM messages WHERE salon_id=? AND customer_id=?
+        AND kind='winback' ORDER BY created_at DESC`).all(S, c.id)
+        .find(x => salonDateStr(salonTz, Date.parse(x.created_at)) === todayStr);
+      if (existing) return json(res, 200, { id: existing.id, status: "queued", deduped: true,
+        message: "Hôm nay đã xếp tin kéo lại cho khách này rồi, không xếp trùng nữa." });
       const first = c.name.split(" ")[0];
       const mid = id("msg_");
-      db.prepare("INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at,phone,direction) VALUES(?,?,?,?,'winback',?,'queued',?,?,'out')")
+      const r = db.prepare(`INSERT OR IGNORE INTO messages(id,salon_id,customer_id,to_name,kind,body,status,dedupe_key,created_at,phone,direction)
+        VALUES(?,?,?,?,'winback',?,'queued',?,?,?,'out')`)
         .run(mid, S, c.id, c.name,
-          `Hi ${first}, it's ${user.salon_name.replace(" (demo)", "")}. It's been a while since your last visit. We have openings Mon-Thu this week and saved you $10 off a gel service in those hours. Reply STOP to opt out.`, now(), normPhone(c.phone));
+          `Hi ${first}, it's ${user.salon_name.replace(" (demo)", "")}. It's been a while since your last visit. We have openings Mon-Thu this week and saved you $10 off a gel service in those hours. Reply STOP to opt out.`,
+          `winback:${S}:${c.id}:${todayStr}`, now(), normPhone(c.phone));
+      if (!r.changes) return json(res, 200, { status: "queued", deduped: true,
+        message: "Hôm nay đã xếp tin kéo lại cho khách này rồi, không xếp trùng nữa." });
+      audit(user, "Xếp tin kéo khách lặn", c.name);
       return json(res, 201, { id: mid, status: "queued" });
     }
 
@@ -2966,9 +3131,9 @@ const handler = async (req, res) => {
       const svcRow = db.prepare("SELECT * FROM services WHERE id=? AND salon_id=?").get(m[1], S);
       if (!svcRow) return json(res, 404, { error: "Không thấy dịch vụ." });
       if (req.method === "DELETE") {
-        const used = db.prepare(`SELECT (SELECT COUNT(*) FROM tickets WHERE service_id=?) +
-          (SELECT COUNT(*) FROM appointments WHERE service_id=?) +
-          (SELECT COUNT(*) FROM queue WHERE service_id=?) c`).get(m[1], m[1], m[1]).c;
+        const used = db.prepare(`SELECT (SELECT COUNT(*) FROM tickets WHERE service_id=? AND salon_id=?) +
+          (SELECT COUNT(*) FROM appointments WHERE service_id=? AND salon_id=?) +
+          (SELECT COUNT(*) FROM queue WHERE service_id=? AND salon_id=?) c`).get(m[1], S, m[1], S, m[1], S).c;
         if (used) return json(res, 409, { error: "Dịch vụ đã có bill/lịch hẹn nên không xóa để giữ lịch sử. Anh sửa tên/giá, hoặc để nguyên và không dùng nữa." });
         audit(user, "Xóa dịch vụ", svcRow.name);
         db.prepare("DELETE FROM services WHERE id=? AND salon_id=?").run(m[1], S);
@@ -2993,8 +3158,8 @@ const handler = async (req, res) => {
       const techRow = db.prepare("SELECT * FROM techs WHERE id=? AND salon_id=?").get(m[1], S);
       if (!techRow) return json(res, 404, { error: "Không thấy thợ." });
       if (req.method === "DELETE") {
-        const used = db.prepare(`SELECT (SELECT COUNT(*) FROM tickets WHERE tech_id=?) +
-          (SELECT COUNT(*) FROM appointments WHERE tech_id=? AND status IN ('booked','confirmed')) c`).get(m[1], m[1]).c;
+        const used = db.prepare(`SELECT (SELECT COUNT(*) FROM tickets WHERE tech_id=? AND salon_id=?) +
+          (SELECT COUNT(*) FROM appointments WHERE tech_id=? AND salon_id=? AND status IN ('booked','confirmed')) c`).get(m[1], S, m[1], S).c;
         if (used) return json(res, 409, { error: "Thợ đã có bill hoặc lịch sắp tới nên không xóa để giữ lương/lịch sử. Anh chuyển trạng thái sang Nghỉ thay vì xóa." });
         db.prepare("UPDATE customers SET pref_tech_id='' WHERE salon_id=? AND pref_tech_id=?").run(S, m[1]);
         audit(user, "Xóa thợ", techRow.name);
@@ -3019,7 +3184,7 @@ const handler = async (req, res) => {
       const custRow = db.prepare("SELECT * FROM customers WHERE id=? AND salon_id=?").get(m[1], S);
       if (!custRow) return json(res, 404, { error: "Không thấy khách." });
       if (req.method === "DELETE") {
-        const used = db.prepare(`SELECT (SELECT COUNT(*) FROM appointments WHERE customer_id=? AND status IN ('booked','confirmed')) c`).get(m[1]).c;
+        const used = db.prepare(`SELECT (SELECT COUNT(*) FROM appointments WHERE customer_id=? AND salon_id=? AND status IN ('booked','confirmed')) c`).get(m[1], S).c;
         if (used) return json(res, 409, { error: "Khách còn lịch hẹn sắp tới. Anh hủy lịch trước rồi mới xóa khách." });
         db.prepare("DELETE FROM messages WHERE salon_id=? AND customer_id=?").run(S, m[1]);
         db.prepare("UPDATE appointments SET customer_id='' WHERE salon_id=? AND customer_id=?").run(S, m[1]);
@@ -3029,6 +3194,8 @@ const handler = async (req, res) => {
       }
       const name = b.name !== undefined ? String(b.name).trim() : custRow.name;
       if (!name) return json(res, 400, { error: "Tên khách không được trống." });
+      if (b.pref_tech_id && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.pref_tech_id, S))
+        return json(res, 404, { error: "Không thấy thợ quen trong tiệm này." });
       db.prepare(`UPDATE customers SET name=?,phone=?,pref_tech_id=?,sms_opt_in=?,note=? WHERE id=? AND salon_id=?`).run(
         name,
         b.phone !== undefined ? String(b.phone) : custRow.phone,
@@ -3186,7 +3353,10 @@ const handler = async (req, res) => {
     }
     if (p === "/api/export/payroll.csv" || p === "/api/export/revenue.csv") {
       if (user.role === "tech") return json(res, 403, { error: "Thợ không xuất được báo cáo lương/doanh thu." });
-      const days = url.searchParams.get("days") === "30" ? 30 : 7;
+      const daysParam = url.searchParams.get("days");
+      if (daysParam !== null && !["7", "30"].includes(daysParam))
+        return json(res, 400, { error: "Kỳ báo cáo chỉ là 7 hoặc 30 ngày." });
+      const days = daysParam === "30" ? 30 : 7;
       const cutoffIso = new Date(Date.now() - days * 86400000).toISOString();
       const tickets = db.prepare(`SELECT * FROM tickets WHERE salon_id=? AND created_at>=? AND voided_at IS NULL
         ORDER BY created_at ASC`).all(S, cutoffIso);
@@ -3210,7 +3380,8 @@ const handler = async (req, res) => {
             k.amount.toFixed(2), k.tip.toFixed(2), k.pay_method])));
         filename = `doanh-thu-${days}-ngay.csv`;
       }
-      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8",
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
         "Content-Disposition": `attachment; filename=${filename}` });
       return res.end(csv);
     }
@@ -3220,7 +3391,8 @@ const handler = async (req, res) => {
       const csv = [["name", "phone", "days_since_last_visit", "visits", "total_spent_usd", "sms_opt_in", "note"]]
         .concat(rows.map(c => [c.name, c.phone, lastVisitDays(c), c.visits, c.spent, c.sms_opt_in ? "yes" : "no", c.note]))
         .map(r => r.map(x => '"' + String(x ?? "").replace(/"/g, '""') + '"').join(",")).join("\n");
-      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=customers.csv" });
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff", "Content-Disposition": "attachment; filename=customers.csv" });
       return res.end(csv);
     }
 
@@ -3350,8 +3522,8 @@ const handler = async (req, res) => {
       await expireWaitlistOffers(Date.now(), requestBase(req));
       const entries = db.prepare("SELECT * FROM waitlist WHERE salon_id=? ORDER BY created_at DESC LIMIT 100").all(S)
         .map(w => ({ ...w,
-          service_name: db.prepare("SELECT name FROM services WHERE id=?").get(w.service_id)?.name || "Bất kỳ",
-          tech_name: w.tech_id ? (db.prepare("SELECT name FROM techs WHERE id=?").get(w.tech_id)?.name || "") : "Ai cũng được",
+          service_name: db.prepare("SELECT name FROM services WHERE id=? AND salon_id=?").get(w.service_id, S)?.name || "Bất kỳ",
+          tech_name: w.tech_id ? (db.prepare("SELECT name FROM techs WHERE id=? AND salon_id=?").get(w.tech_id, S)?.name || "") : "Ai cũng được",
           offer: db.prepare(`SELECT id,status,starts_at,expires_at,accepted_at FROM waitlist_offers
             WHERE waitlist_id=? ORDER BY created_at DESC`).get(w.id) || null }));
       return json(res, 200, { waitlist: entries, metrics: v11Metrics(S), sms_configured: !!twilioConfig(S) });
@@ -3364,7 +3536,7 @@ const handler = async (req, res) => {
         if (!cust) return json(res, 404, { error: "Không thấy khách trong hồ sơ tiệm." });
         name = name || cust.name; phone = phone || cust.phone;
         if (b.sms_opt_in === undefined && !cust.sms_opt_in)
-          return json(res, 403, { error: "Khách chưa đồng ý nhận tin — không nhắn mời chỗ được. Hỏi khách đồng ý rồi bật opt-in trong hồ sơ." });
+          return json(res, 403, { error: "Khách chưa đồng ý nhận tin — không nhắn mời chỗ được. Hỏi khách đồng ý rồi bật Nhận tin trong hồ sơ." });
       }
       if (!name) return json(res, 400, { error: "Thiếu tên khách chờ." });
       if (normPhone(phone).length < 10) return json(res, 400, { error: "Cần số điện thoại 10 số để nhắn mời khi có chỗ trống." });
@@ -3373,12 +3545,13 @@ const handler = async (req, res) => {
         return json(res, 404, { error: "Không thấy dịch vụ." });
       if (b.tech_id && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.tech_id, S))
         return json(res, 404, { error: "Không thấy thợ." });
+      if (b.date_str && !validDateStr(b.date_str)) return json(res, 400, { error: "Ngày mong muốn không hợp lệ." });
       const wid = id("wl_");
       const minsOrNull = (v) => v === undefined || v === "" || v === null || !Number.isFinite(+v) ? null : Math.min(1439, Math.max(0, Math.round(+v)));
       db.prepare(`INSERT INTO waitlist(id,salon_id,customer_id,name,phone,service_id,tech_id,date_str,window_start_min,window_end_min,status,source,sms_opt_in,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,'waiting','internal',1,?)`)
         .run(wid, S, customerId, name, phone, b.service_id || "", b.tech_id || "",
-          /^\d{4}-\d{2}-\d{2}$/.test(b.date_str || "") ? b.date_str : "",
+          b.date_str || "",
           minsOrNull(b.window_start_min), minsOrNull(b.window_end_min), Date.now());
       audit(user, "Thêm khách danh sách chờ", name);
       return json(res, 201, { id: wid });
@@ -3518,7 +3691,7 @@ const handler = async (req, res) => {
       if (p === "/api/marketing/banner.png" && req.method === "POST") {
         const png = bannerPng(salon, base, b);
         audit(user, "Tải banner marketing PNG", String(b.template_id || "weekday"));
-        res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length,
+        res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "private, no-store",
           "Content-Disposition": `attachment; filename="banner-${String(b.template_id || "weekday").replace(/[^a-z0-9-]/gi, "")}.png"`,
           "X-Content-Type-Options": "nosniff" });
         return res.end(png);

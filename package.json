@@ -9,5 +9,5 @@
     "start": "node server.js",
     "test": "node test.js"
   },
-  "version": "2.2.1-demo"
+  "version": "2.2.2-demo"
 }

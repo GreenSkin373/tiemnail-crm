@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TiệmNail CRM</title>
+<title>TiệmNail CRM</title><link rel="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/fonts.css">
 <style>
 :root{
@@ -277,6 +277,46 @@ body.auth main{max-width:none;min-height:100dvh;display:flex;align-items:center;
 .auth-card .err{color:#B3261E;background:#FDECEA;border-radius:12px;padding:10px 12px;font-size:14px;margin:0 0 14px}
 .auth-card hr{margin:18px 0}
 @media(max-width:860px){body.auth main{padding:16px 14px}.auth-card{padding:24px 20px 20px}}
+
+/* ---------- v2.2.2: sửa QA điện thoại + Việt hóa ---------- */
+html,body{overflow-x:clip;max-width:100%}
+#content,#app,.card,.two>*,.grid>*,.hero>*,form>*,label,.catalogcard{min-width:0;max-width:100%}
+.card{overflow:hidden}
+img,svg,input,select,textarea{max-width:100%}
+.tablewrap{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.tablewrap table{width:100%}
+.table-hint{display:none;color:var(--muted);font-size:13px;margin:6px 2px 0}
+.report-actions{display:flex;gap:8px;flex-wrap:wrap}
+.setup-salon-form{grid-template-columns:1fr 1fr}
+.filepick{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;cursor:pointer}
+.filepick input[type=file]{position:absolute;opacity:0;width:1px;height:1px;overflow:hidden}
+.filepick:focus-within{outline:3px solid var(--blush2);outline-offset:2px}
+input[type=color]{height:54px;padding:6px;cursor:pointer}
+textarea{line-height:1.55}
+.mkt-text{field-sizing:content;min-height:132px;max-height:340px}
+.checkline{min-height:44px;padding:6px 0}
+.checkline input{width:24px;height:24px;flex:none}
+@media(max-width:860px){
+ #topbar{gap:10px}
+ #topbar .titles{flex:1;min-width:0}
+ #salonLine{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.4}
+ #alertBtn{padding:9px 12px;font-size:14px}
+ .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ .grid>.kpi:last-child:nth-child(odd){grid-column:1/-1}
+ .card .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ table{display:table}
+ .table-hint.show{display:block}
+ .report-actions{display:grid;grid-template-columns:1fr 1fr}
+ .report-actions .btn{white-space:normal;line-height:1.35;padding:10px 8px}
+ .setup-salon-form{grid-template-columns:1fr}
+ .hero-side .row{flex-wrap:wrap}
+ .alert{align-items:flex-start}
+ .alert span{min-width:0;overflow-wrap:anywhere}
+ .statstrip .stat{min-width:0}
+ form{grid-template-columns:minmax(0,1fr)}
+}
+.card.kpi b{overflow-wrap:anywhere;word-break:break-word}
+@media(max-width:900px){.card.kpi b{font-size:22px}.grid>.kpi:last-child:nth-child(odd){grid-column:1/-1!important}}
 </style></head><body>
 <div id="shell">
 <aside id="sidebar">
@@ -341,7 +381,14 @@ function visibleTabs(){return TABS.filter(t=>{
  return true})}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const money=n=>"$"+Number(n||0).toLocaleString("en-US",{maximumFractionDigits:0});
+const money=n=>{const v=Math.round(Number(n||0)*100)/100;const cents=Math.round(Math.abs(v)*100)%100;
+ return "$"+v.toLocaleString("en-US",{minimumFractionDigits:cents?2:0,maximumFractionDigits:2})};
+const fmtNum=n=>String(Math.round(Number(n||0)*10)/10).replace(/\.0$/,"");
+const msgKindLabel=k=>({missed_call:"Gọi nhỡ nhắn lại",waitlist_offer:"Mời nhận chỗ trống",inbox_reply:"Trả lời khách",inbound:"Khách nhắn đến",confirmation:"Xác nhận",reminder_24h:"Nhắc 24h",reminder_48h:"Nhắc 48h",review_rebook:"Xin review",winback:"Kéo khách lặn",group_confirmation:"Xác nhận lịch nhóm"}[k]||k);
+const msgStatusLabel=x=>({queued:"Đang chờ",sent:"Đã gửi",received:"Đã nhận",failed:"Gửi lỗi",skipped:"Đã bỏ qua"}[x]||x);
+const techStatusLabel=x=>({busy:"Bận",free:"Rảnh",off:"Nghỉ"}[x]||x);
+function fmtWhenVi(a){if(!a||!a.starts_at||String(a.when_text||"").startsWith("Walk-in"))return esc(a?.when_text||"—");
+ return esc(new Intl.DateTimeFormat("vi-VN",{timeZone:me.timezone||"America/Chicago",weekday:"short",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date(a.starts_at))+" (giờ tiệm)")}
 const svc=id=>db.services.find(s=>s.id===id)||{name:"—",price:0};
 function svcOptions(){const order=db.owner_home?.popular_service_ids||db.services.map(x=>x.id);
  return order.map(id=>svc(id)).filter(x=>x.id).map(x=>'<option value="'+x.id+'">'+esc(x.name)+" · "+money(x.price)+'</option>').join("")}
@@ -355,7 +402,7 @@ async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Con
  const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("Lỗi "+r.status));return data}
 async function load(){me=await api("/api/me");db=await api("/api/state");
  const tz=me.timezone||"America/Chicago";
- $("#salonLine").textContent=me.salonName+" · "+new Intl.DateTimeFormat("vi-VN",{timeZone:tz,weekday:"long",day:"numeric",month:"long",hour:"numeric",minute:"2-digit"}).format(new Date())+" (giờ tiệm)";
+ $("#salonLine").textContent=String(me.salonName||"").replace(" (demo)","")+" · "+new Intl.DateTimeFormat("vi-VN",{timeZone:tz,weekday:"long",day:"numeric",month:"long",hour:"numeric",minute:"2-digit"}).format(new Date())+" (giờ tiệm)";
  const who="<b>"+esc(me.name)+"</b>"+roleName(me.role)+" · "+esc(me.salonName);
  if($("#sideWho"))$("#sideWho").innerHTML=who;if($("#drawerWho"))$("#drawerWho").textContent=me.name+" · "+roleName(me.role);
  document.body.classList.remove("auth");render()}
@@ -417,7 +464,7 @@ async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}c
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3200)}
 async function act(fn,okMsg){try{await fn();await load();if(okMsg)toast(okMsg)}catch(e){alert(e.message)}}
 function techTable(){return '<table><tr><th>Thợ</th><th>Trạng thái</th><th>Turn hôm nay</th><th>Ăn chia</th><th></th></tr>'+
- db.techs.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+pill(t.status)+'</td><td>'+t.turns_today+'</td><td>'+t.split_pct+'/'+(100-t.split_pct)+'</td><td>'+(canManage()?'<button class="btn small" onclick="editTech(\''+t.id+'\')">Sửa</button> <button class="btn small" onclick="delTech(\''+t.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
+ db.techs.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+pill(t.status)+'</td><td>'+t.turns_today+'</td><td>'+(t.split_pct==null?"—":t.split_pct+'/'+(100-t.split_pct))+'</td><td>'+(canManage()?'<button class="btn small" onclick="editTech(\''+t.id+'\')">Sửa</button> <button class="btn small" onclick="delTech(\''+t.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
 function deltaText(now,prev,label){if(!prev)return '<span class="delta">'+label+': chưa có số</span>';
  const d=Math.round((now-prev)/prev*100);return '<span class="delta">'+label+' '+money(prev)+' · <span class="'+(d>=0?"up":"down")+'">'+(d>=0?"▲ +":"▼ ")+d+'%</span></span>'}
 function statStrip(o){const items=[];
@@ -438,9 +485,28 @@ function statStrip(o){const items=[];
 let _tidyT=null;
 new MutationObserver(()=>{clearTimeout(_tidyT);_tidyT=setTimeout(alignNumericCells,60)})
  .observe(document.querySelector("#app"),{childList:true,subtree:true});
-function alignNumericCells(){
+function wrapTables(){
+ document.querySelectorAll("#app table").forEach(tbl=>{
+  let wrap=tbl.parentElement;
+  if(!wrap.classList.contains("tablewrap")){
+   wrap=document.createElement("div");wrap.className="tablewrap";
+   tbl.parentElement.insertBefore(wrap,tbl);wrap.appendChild(tbl);
+   const hint=document.createElement("p");hint.className="table-hint";hint.textContent="Vuốt ngang để xem thêm →";
+   wrap.after(hint);
+  }
+  const hint=wrap.nextElementSibling;
+  if(hint&&hint.classList.contains("table-hint"))
+   hint.classList.toggle("show",wrap.scrollWidth>wrap.clientWidth+2);
+ });
+}
+function alignNumericCells(){wrapTables();
  if(["dashboard","leak","marketing"].includes(tab))document.querySelectorAll("#app .kpi").forEach(k=>{
   const b=k.querySelector("b");if(b&&/^(0(\s|\/|$)|—)/.test(b.textContent.trim()))k.style.display="none"});
+ document.querySelectorAll("#app .grid").forEach(g=>{
+  const vis=[...g.children].filter(c=>c.classList.contains("kpi")&&c.style.display!=="none");
+  vis.forEach(c=>c.style.gridColumn="");
+  if(vis.length%2===1&&vis.length>1)vis[vis.length-1].style.gridColumn="1/-1";
+  if(vis.length===1)vis[0].style.gridColumn="1/-1"});
  document.querySelectorAll("#app td").forEach(td=>{
  const t=td.textContent.trim();
  if(/^[$\d][\d.,]*(\s*(%|★|phút|ngày|hóa đơn|khách|lịch|tin|bài|chỗ|cuộc))?$/.test(t)&&!td.querySelector("button,select,input"))td.classList.add("r")})}
@@ -458,7 +524,7 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
   Array.from({length:o.chairs.busy},()=>'<span class="chair busy">●</span>').join("")+
   Array.from({length:o.chairs.free},()=>'<span class="chair free">○</span>').join("")+
   Array.from({length:o.chairs.off||0},()=>'<span class="chair off">–</span>').join("")+'</div>'+
- '<div class="row"><span>Đang bận / trống</span><b>'+o.chairs.busy+' / '+o.chairs.free+' ghế ('+o.chairs.busy_pct+'%)</b></div>'+
+ '<div class="row"><span>Ghế đang bận / tổng ghế đang mở</span><b>'+o.chairs.busy+' / '+(o.chairs.busy+o.chairs.free)+' ghế ('+o.chairs.busy_pct+'%)</b></div>'+
  '<div class="row"><span>Lịch hôm nay</span><b>'+o.today_appointments+' lịch'+(o.unconfirmed?" · "+o.unconfirmed+" chưa xác nhận":"")+'</b></div>'+
  '<div class="row"><span>Walk-in đang chờ</span><b>'+o.waiting+' khách'+(o.longest_wait_mins?" · lâu nhất "+o.longest_wait_mins+" phút":"")+'</b></div></div></div>'+
  '<div class="quick"><button class="btn primary" onclick="go(\'queue\')">+ Walk-in'+(o.waiting?" ("+o.waiting+" chờ)":"")+'</button>'+
@@ -473,7 +539,7 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
   :'<p class="note">Không có việc tồn đọng. Tiệm đang chạy êm.</p>')+'</div>'+
  '<div class="two"><div class="card"><h2>Lịch hôm nay ('+todayAppts.length+')</h2>'+apptTable(todayAppts)+
  '<h2 style="margin-top:16px">Khách đang chờ ('+db.queue.length+')</h2>'+
- (db.queue.length?db.queue.map(q=>{const sg=suggest(q);return '<p><b>'+esc(q.customer_name)+'</b> · '+svc(q.service_id).name+' · chờ '+q.wait_mins+' phút '+
+ (db.queue.length?db.queue.map(q=>{const sg=suggest(q);return '<p><b>'+esc(q.customer_name)+'</b> · '+esc(svc(q.service_id).name)+' · chờ '+q.wait_mins+' phút '+
    (sg?'<button class="btn small primary" onclick="assignTurn(\''+q.id+'\')">Giao cho '+esc(sg.name)+'</button>':'<span class="pill red">Chưa có thợ rảnh</span>')+'</p>'}).join("")
   :'<p class="note">Không có khách chờ.</p>')+'</div>'+
  '<div class="card"><h2>Thợ đang rảnh</h2>'+
@@ -483,7 +549,7 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
  '<h2 style="margin-top:16px">Khách quen sắp đến chu kỳ đặt lại</h2>'+
  (o.rebook_due.length?'<table><tr><th>Khách</th><th>Lần cuối</th><th>Chu kỳ</th><th></th></tr>'+
   o.rebook_due.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td>'+c.last_visit_days+' ngày</td><td>'+c.cycle_days+' ngày</td><td>'+
-   (c.sms_opt_in?'<button class="btn small" onclick="queueWinback(\''+c.id+'\')">Xếp tin nhắc</button>':'<span class="pill red">Chưa opt-in</span>')+'</td></tr>').join("")+'</table>'
+   (c.sms_opt_in?'<button class="btn small" onclick="queueWinback(\''+c.id+'\')">Xếp tin nhắc</button>':'<span class="pill red">Chưa nhận tin</span>')+'</td></tr>').join("")+'</table>'
   :'<p class="note">Chưa khách nào sắp đến chu kỳ.</p>')+'</div></div>'+
  '<div class="card"><h2>Lương thợ hôm nay · 7 ngày qua</h2><table><tr><th>Thợ</th><th class="r">Hóa đơn hôm nay</th><th class="r">Nhận hôm nay</th><th class="r">Hóa đơn 7 ngày</th><th class="r">Nhận 7 ngày</th></tr>'+
  o.payroll_today.map((x,i)=>'<tr><td><b>'+esc(x.name)+'</b> '+x.split_pct+'/'+(100-x.split_pct)+'</td><td>'+x.bills+'</td><td><b>'+money(x.pay)+'</b></td><td>'+o.payroll_week[i].bills+'</td><td>'+money(o.payroll_week[i].pay)+'</td></tr>').join("")+'</table>'+
@@ -542,15 +608,16 @@ function dayCalendarHTML(){const tz=me.timezone||"America/Chicago";
   '<p class="note">Một cột cho mỗi thợ, nhìn là thấy giờ trống và lịch chồng nhau. Walk-in đang chờ xem ở tab Walk-in &amp; chia turn.</p></div>'}
 function printPayoutSlip(){const sel=document.querySelector("#slipTech");if(!sel)return;
  const t=tech(sel.value);if(!t)return;
+ if(t.split_pct==null){alert("Tài khoản thợ chỉ in phiếu lương của chính mình.");return}
  const mine=db.tickets.filter(k=>k.tech_id===t.id&&!k.voided_at);
  const rows=mine.map(k=>{const comm=k.amount*t.split_pct/100;
-   return "<tr><td>"+esc(k.customer_name)+"</td><td>"+esc(svc(k.service_id).name)+"</td><td style='text-align:right'>"+money(k.amount)+
+   return "<tr><td>"+esc(k.customer_name)+"</td><td>"+esc(esc(svc(k.service_id).name))+"</td><td style='text-align:right'>"+money(k.amount)+
    "</td><td style='text-align:right'>"+money(comm)+"</td><td style='text-align:right'>"+money(k.tip)+"</td></tr>"}).join("");
  const sales=mine.reduce((s,k)=>s+k.amount,0),tip=mine.reduce((s,k)=>s+k.tip,0),comm=sales*t.split_pct/100;
  const w=window.open("","_blank");if(!w){alert("Trình duyệt chặn cửa sổ in. Cho phép popup rồi bấm lại.");return}
  w.document.write("<html><head><title>Phiếu lương "+esc(t.name)+"</title><style>body{font-family:'Be Vietnam Pro',Arial,sans-serif;padding:32px;color:#33222A}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #EFE6DE;text-align:left}h1{font-size:22px}</style></head><body>"+
   "<h1>Phiếu lương — "+esc(t.name)+"</h1><p>"+esc(me.salonName)+" · ăn chia "+t.split_pct+"/"+(100-t.split_pct)+
-  " · "+mine.length+" hóa đơn trong hệ thống</p><table><tr><th>Khách</th><th>Dịch vụ</th><th style='text-align:right'>Tiền dịch vụ</th><th style='text-align:right'>Phần thợ</th><th style='text-align:right'>Tip</th></tr>"+
+  " · kỳ: toàn bộ hóa đơn trong hệ thống · "+mine.length+" hóa đơn</p><table><tr><th>Khách</th><th>Dịch vụ</th><th style='text-align:right'>Tiền dịch vụ</th><th style='text-align:right'>Phần thợ</th><th style='text-align:right'>Tip</th></tr>"+
   rows+"</table><p><b>Doanh số "+money(sales)+" · phần thợ "+money(comm)+" · tip "+money(tip)+" · nhận "+money(comm+tip)+"</b></p>"+
   "<p>Số liệu từ CRM; thuế và W-2/1099 theo payroll/CPA của tiệm.</p></body></html>");
  w.document.close();w.focus();w.print()}
@@ -560,16 +627,16 @@ function queue(){
  '<label>Dịch vụ<select name="service_id">'+svcOptions()+'</select></label>'+
  '<label>Chỉ định thợ<select name="request_tech_id"><option value="">Ai cũng được — chia công bằng</option>'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Thêm vào hàng chờ</button></label></form>'+
- '<p class="note">Máy chủ tự đề xuất thợ rảnh, làm được dịch vụ, ít turn nhất. Giao turn là một giao dịch nguyên tử trên máy chủ, hai lễ tân bấm cùng lúc không giao trùng.</p></div>'+
+ '<p class="note">Máy chủ tự đề xuất thợ rảnh, làm được dịch vụ, ít turn nhất. Hai lễ tân bấm cùng lúc cũng không giao trùng một khách.</p></div>'+
  '<div class="card"><h2>Hàng chờ ('+db.queue.length+')</h2>'+
  (db.queue.length?'<table><tr><th>Khách</th><th>Dịch vụ</th><th>Đã chờ</th><th>Đề xuất giao cho</th><th></th></tr>'+
- db.queue.map(q=>{const s=suggest(q);return '<tr><td>'+esc(q.customer_name)+'</td><td>'+svc(q.service_id).name+'</td><td>'+q.wait_mins+' phút</td><td>'+(s?'<b>'+esc(s.name)+'</b> ('+s.turns_today+' turn)':'<span class="pill red">Chưa có thợ rảnh phù hợp</span>')+'</td><td>'+(s?'<button class="btn small primary" onclick="assignTurn(\''+q.id+'\')">Giao turn</button>':"")+'</td></tr>'}).join("")+'</table>':'<p class="note">Không có khách chờ.</p>')+'</div>'+
- '<div class="card"><h2>Thợ và turn</h2>'+techTable()+'<p class="note">Đổi trạng thái: '+
- db.techs.map(t=>'<button class="btn small" onclick="cycleTech(\''+t.id+'\',\''+t.status+'\')">'+esc(t.name)+': '+t.status+'</button>').join(" ")+'</p>'+
- '<form id="tForm"><label>Tên thợ mới<input name="name" required></label><label>Ăn chia % cho thợ<input name="split_pct" type="number" value="60" min="10" max="90"></label>'+
- '<label>&nbsp;<button class="btn" style="width:100%">Thêm thợ</button></label></form></div>';
+ db.queue.map(q=>{const s=suggest(q);return '<tr><td>'+esc(q.customer_name)+'</td><td>'+esc(svc(q.service_id).name)+'</td><td>'+q.wait_mins+' phút</td><td>'+(s?'<b>'+esc(s.name)+'</b> ('+s.turns_today+' turn)':'<span class="pill red">Chưa có thợ rảnh phù hợp</span>')+'</td><td>'+(s?'<button class="btn small primary" onclick="assignTurn(\''+q.id+'\')">Giao turn</button>':"")+'</td></tr>'}).join("")+'</table>':'<p class="note">Không có khách chờ.</p>')+'</div>'+
+ '<div class="card"><h2>Thợ và turn</h2>'+techTable()+'<p class="note">Đổi trạng thái (Bận / Rảnh / Nghỉ): '+
+ db.techs.filter(t=>canManage()||t.id===me.tech_id).map(t=>'<button class="btn small" onclick="cycleTech(\''+t.id+'\',\''+t.status+'\')">'+esc(t.name)+': '+techStatusLabel(t.status)+'</button>').join(" ")+'</p>'+
+ (canManage()?'<form id="tForm"><label>Tên thợ mới<input name="name" required></label><label>Ăn chia % cho thợ<input name="split_pct" type="number" value="60" min="10" max="90"></label>'+
+ '<label>&nbsp;<button class="btn" style="width:100%">Thêm thợ</button></label></form>':'<p class="note">Tài khoản thợ chỉ đổi trạng thái của chính mình.</p>')+'</div>';
  $("#qForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/queue",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã thêm khách vào hàng chờ.")};
- $("#tForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.skills=db.services.map(s=>s.id);
+ const tf=$("#tForm");if(tf)tf.onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.skills=db.services.map(s=>s.id);
   act(()=>api("/api/techs",{method:"POST",body:JSON.stringify(f)}))};
 }
 async function assignTurn(id){try{await api("/api/queue/"+id+"/assign",{method:"POST",body:"{}"});await load();toast("Đã giao turn.")}
@@ -612,21 +679,22 @@ function checkout(){
  $("#app").innerHTML='<div class="card"><h2>Tính tiền một hóa đơn</h2><form id="kForm">'+
  '<label>Khách quen (chọn để cập nhật lịch sử + xếp tin review)<select name="customer_id" id="kCust"><option value="">Walk-in / khách mới</option>'+db.customers.map(c=>'<option value="'+c.id+'">'+esc(c.name)+(c.phone?" · "+esc(c.phone):"")+'</option>').join("")+'</select></label>'+
  '<label>Tên khách<input name="customer_name" id="kName" required></label>'+
- '<label>Thợ<select name="tech_id">'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+" ("+t.split_pct+"/"+(100-t.split_pct)+")</option>").join("")+'</select></label>'+
+ '<label>Thợ<select name="tech_id">'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+(t.split_pct==null?"":" ("+t.split_pct+"/"+(100-t.split_pct)+")")+'</option>').join("")+'</select></label>'+
  '<label>Dịch vụ<select name="service_id" id="kSvc">'+svcOptions()+'</select></label>'+
- '<label>Tiền dịch vụ<input name="amount" id="kAmt" type="number" min="0" value="'+(db.services[0]?.price||0)+'"></label>'+
- '<label>Tiền tip<input name="tip" type="number" min="0" value="10"></label>'+
+ '<label>Tiền dịch vụ<input name="amount" id="kAmt" type="number" min="0" step="0.01" required></label>'+
+ '<label>Tiền tip<input name="tip" type="number" min="0" step="0.01" value="10"></label>'+
  '<label>Thanh toán<select name="pay_method"><option value="card">Thẻ</option><option value="cash">Tiền mặt</option></select></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Tính tiền</button></label></form>'+
  '<p class="note">Tính tiền khách quen sẽ cập nhật số lần đến, đã chi và ngày đến gần nhất. Tin xin review + nhắc đặt lại chỉ xếp cho khách đã đồng ý nhận tin và có số điện thoại.</p></div>'+
  '<div class="two"><div class="card"><h2>Hóa đơn gần nhất</h2><table><tr><th>Khách</th><th>Thợ</th><th>Dịch vụ</th><th>Tiền</th><th>Tip</th></tr>'+
- db.tickets.map(k=>'<tr><td>'+esc(k.customer_name)+(k.voided_at?' <span class="pill red">Đã hủy</span>':"")+'</td><td>'+esc(tech(k.tech_id)?.name||"—")+'</td><td>'+svc(k.service_id).name+'</td><td>'+money(k.amount)+'</td><td>'+money(k.tip)+'</td><td>'+(!k.voided_at&&me.role==="owner"?'<button class="btn small" onclick="voidTicket(\''+k.id+'\')">Hủy hóa đơn</button>':"")+'</td></tr>').join("")+'</table><p class="note">Hóa đơn hủy không tính vào doanh thu, lương thợ và báo cáo; chỉ chủ tiệm hủy được, mọi lần hủy đều ghi nhật ký.</p></div>'+
- '<div class="card"><h2>Lương thợ (ăn chia + tip)</h2>'+(pay.length?'<table><tr><th>Thợ</th><th class="r">Hóa đơn</th><th>Doanh số</th><th>Phần thợ</th><th>Tip</th><th>Nhận</th></tr>'+
+ db.tickets.map(k=>'<tr><td>'+esc(k.customer_name)+(k.voided_at?' <span class="pill red">Đã hủy</span>':"")+'</td><td>'+esc(tech(k.tech_id)?.name||"—")+'</td><td>'+esc(svc(k.service_id).name)+'</td><td>'+money(k.amount)+'</td><td>'+money(k.tip)+'</td><td>'+(!k.voided_at&&me.role==="owner"?'<button class="btn small" onclick="voidTicket(\''+k.id+'\')">Hủy hóa đơn</button>':"")+'</td></tr>').join("")+'</table><p class="note">Hóa đơn hủy không tính vào doanh thu, lương thợ và báo cáo; chỉ chủ tiệm hủy được, mọi lần hủy đều ghi nhật ký.</p></div>'+
+ '<div class="card"><h2>Lương thợ — kỳ: toàn bộ hóa đơn trong hệ thống (ăn chia + tip)</h2>'+(pay.length?'<table><tr><th>Thợ</th><th class="r">Hóa đơn</th><th>Doanh số</th><th>Phần thợ</th><th>Tip</th><th>Nhận</th></tr>'+
  pay.map(x=>'<tr><td><b>'+esc(x.name)+'</b> '+x.split_pct+'/'+(100-x.split_pct)+'</td><td>'+x.bills+'</td><td>'+money(x.sales)+'</td><td>'+money(x.commission)+'</td><td>'+money(x.tip)+'</td><td><b>'+money(x.pay)+'</b></td></tr>').join("")+'</table>':'<p class="note">Tài khoản thợ không xem bảng lương.</p>')+
  '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><select id="slipTech" style="width:auto;margin:0">'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select>'+
  '<button class="btn" onclick="printPayoutSlip()">In phiếu lương từng thợ</button></div>'+
- '<p class="note">Phiếu lương liệt kê từng hóa đơn, phần ăn chia và tip của thợ được chọn. CRM minh bạch số liệu; W-2/1099, bao lương và thuế theo bang nối payroll/CPA của tiệm.</p></div></div>';
- $("#kSvc").onchange=e=>{$("#kAmt").value=svc(e.target.value).price};
+ '<p class="note">Kỳ tính ở bảng này là toàn bộ hóa đơn trong hệ thống; lương hôm nay/7 ngày xem ở Tổng quan, kỳ 7/30 ngày xem ở Báo cáo. Phiếu lương liệt kê từng hóa đơn, phần ăn chia và tip của thợ được chọn. CRM minh bạch số liệu; W-2/1099, bao lương và thuế theo bang nối payroll/CPA của tiệm.</p></div></div>';
+ const syncAmt=()=>{$("#kAmt").value=svc($("#kSvc").value).price};
+ $("#kSvc").onchange=syncAmt;syncAmt();
  $("#kCust").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c)$("#kName").value=c.name};
  $("#kForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/tickets",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã tính tiền xong.")};
 }
@@ -634,9 +702,9 @@ function winback(){const lapsed=db.customers.filter(c=>c.last_visit_days>=45);
  $("#app").innerHTML='<div class="card"><h2>Kéo khách lặn từ 45 ngày ('+lapsed.length+')</h2>'+
  '<p class="note">Máy chủ chặn khách chưa đồng ý nhận tin, kể cả khi bấm gửi. Ưu đãi chỉ giờ thấp điểm thứ Hai–Năm.</p>'+
  '<table><tr><th>Khách</th><th>Lặn</th><th>Đã chi</th><th>Trạng thái</th><th></th></tr>'+
- lapsed.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td>'+c.last_visit_days+' ngày</td><td>'+money(c.spent)+'</td><td>'+(c.sms_opt_in?'<span class="pill green">Được gửi</span>':'<span class="pill red">Chưa opt-in — chặn</span>')+'</td><td>'+(c.sms_opt_in?'<button class="btn small primary" onclick="queueWinback(\''+c.id+'\')">Xếp tin kéo lại</button>':"")+'</td></tr>').join("")+'</table></div>'+
+ lapsed.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td>'+c.last_visit_days+' ngày</td><td>'+(c.spent==null?"—":money(c.spent))+'</td><td>'+(c.sms_opt_in?'<span class="pill green">Nhận tin</span>':'<span class="pill red">Chưa nhận tin — chặn</span>')+'</td><td>'+(c.sms_opt_in&&canManage()?'<button class="btn small primary" onclick="queueWinback(\''+c.id+'\')">Xếp tin kéo lại</button>':"")+'</td></tr>').join("")+'</table></div>'+
  '<div class="card"><h2>Hàng đợi tin nhắn ('+db.messages.length+')</h2>'+
- (db.messages.length?db.messages.map(m=>'<div class="msg"><b>'+esc(m.to_name)+'</b> · '+esc(m.kind)+' · '+esc(m.status)+'<br>'+esc(m.body)+'</div>').join(""):'<p class="note">Chưa có tin nào.</p>')+
+ (db.messages.length?db.messages.map(m=>'<div class="msg"><b>'+esc(m.to_name)+'</b> · '+esc(msgKindLabel(m.kind))+' · '+esc(msgStatusLabel(m.status))+'<br>'+esc(m.body)+'</div>').join(""):'<p class="note">Chưa có tin nào.</p>')+
  '<p class="note">Tin đang xếp hàng trên máy chủ. Gửi SMS thật cần Twilio + A2P 10DLC bằng EIN của tiệm, luôn kèm STOP. Chưa cấu hình Twilio thì bấm gửi sẽ báo rõ chưa gửi thật.</p>'+
  '<button class="btn primary" onclick="sendQueued()">Gửi tin trong hàng đợi qua Twilio</button> '+
  '<button class="btn" onclick="go(\'setup\')">Cấu hình Twilio</button></div>'}
@@ -768,15 +836,15 @@ function filterApptDate(v){const list=v?db.appointments.filter(a=>a.starts_at&&n
  $("#apptList").innerHTML=apptRows(list)}
 function custRows(list){if(!list.length)return '<p class="note">Không tìm thấy khách nào khớp.</p>';
  return '<table><tr><th>Khách</th><th>Thợ quen</th><th>Lần cuối</th><th>Số lần</th><th>Đã chi</th><th>Nhận tin</th><th>Ghi chú</th><th></th></tr>'+
- list.map(c=>'<tr><td><b>'+esc(c.name)+'</b><br><span class="note">'+esc(c.phone)+'</span></td><td>'+esc(tech(c.pref_tech_id)?.name||"—")+'</td><td>'+(c.last_visit_days>=45?'<span class="pill red">'+c.last_visit_days+' ngày</span>':c.last_visit_days+" ngày")+'</td><td>'+c.visits+'</td><td>'+money(c.spent)+'</td><td>'+(c.sms_opt_in?'<span class="pill green">Opt-in</span>':'<span class="pill red">Chưa</span>')+'</td><td>'+esc(c.note)+'</td><td>'+(canManage()?'<button class="btn small" onclick="editCust(\''+c.id+'\')">Sửa</button> <button class="btn small" onclick="delCust(\''+c.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
+ list.map(c=>'<tr><td><b>'+esc(c.name)+'</b><br><span class="note">'+esc(c.phone)+'</span></td><td>'+esc(tech(c.pref_tech_id)?.name||"—")+'</td><td>'+(c.last_visit_days>=45?'<span class="pill red">'+c.last_visit_days+' ngày</span>':c.last_visit_days+" ngày")+'</td><td>'+c.visits+'</td><td>'+(c.spent==null?"—":money(c.spent))+'</td><td>'+(c.sms_opt_in?'<span class="pill green">Nhận tin</span>':'<span class="pill red">Chưa nhận tin</span>')+'</td><td>'+esc(c.note||"")+'</td><td>'+(canManage()?'<button class="btn small" onclick="editCust(\''+c.id+'\')">Sửa</button> <button class="btn small" onclick="delCust(\''+c.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
 function filterCust(q){q=q.trim().toLowerCase();
  $("#custList").innerHTML=custRows(db.customers.filter(c=>!q||c.name.toLowerCase().includes(q)||String(c.phone).includes(q)))}
-let reportDays=7;
+let reportDays=7;let _staffList=[],_waitlistList=[];
 async function report(){$("#app").innerHTML='<div class="card"><h2>Báo cáo cho chủ tiệm</h2><p class="note">Đang tính từ dữ liệu thật của tiệm…</p></div>';
  let r;try{r=await api("/api/report?days="+reportDays)}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
  const a=r.appointments;
  $("#app").innerHTML='<div class="card"><h2>Báo cáo '+(r.days===7?"7 ngày qua":"30 ngày qua")+'</h2>'+
- '<div style="display:flex;gap:8px"><button class="btn '+(reportDays===7?"primary":"")+'" onclick="reportDays=7;report()">7 ngày</button>'+
+ '<div class="report-actions"><button class="btn '+(reportDays===7?"primary":"")+'" onclick="reportDays=7;report()">7 ngày</button>'+
  '<button class="btn '+(reportDays===30?"primary":"")+'" onclick="reportDays=30;report()">30 ngày</button>'+
  '<button class="btn" onclick="exportReport(\'payroll\')">Xuất CSV lương cho kế toán</button>'+
  '<button class="btn" onclick="exportReport(\'revenue\')">Xuất CSV doanh thu</button></div></div>'+
@@ -784,13 +852,14 @@ async function report(){$("#app").innerHTML='<div class="card"><h2>Báo cáo cho
  '<div class="card kpi"><b>'+money(r.tips)+'</b><span>Tiền tip</span></div>'+
  '<div class="card kpi"><b>'+r.bills+'</b><span>Số hóa đơn · trung bình '+money(r.avg_ticket)+'</span></div>'+
  '<div class="card kpi"><b>'+r.queued_messages+'</b><span>Tin đang chờ gửi</span></div></div>'+
- '<div class="two"><div class="card"><h2>Hóa đơn và lương theo thợ</h2>'+(r.by_tech.length?'<table><tr><th>Thợ</th><th class="r">Hóa đơn</th><th>Doanh số</th><th>Tip</th><th>Lương nhận</th></tr>'+
+ '<div class="two"><div class="card"><h2>Hóa đơn và lương theo thợ — kỳ '+r.days+' ngày qua</h2>'+(r.by_tech.length?'<table><tr><th>Thợ</th><th class="r">Hóa đơn</th><th>Doanh số</th><th>Tip</th><th>Lương nhận</th></tr>'+
  r.by_tech.map(x=>'<tr><td><b>'+esc(x.name)+'</b> '+x.split_pct+'/'+(100-x.split_pct)+'</td><td>'+x.bills+'</td><td>'+money(x.sales)+'</td><td>'+money(x.tip)+'</td><td><b>'+money(x.pay)+'</b></td></tr>').join("")+'</table>':'<p class="note">Chưa có hóa đơn trong kỳ này.</p>')+'</div>'+
  '<div class="card"><h2>Lịch hẹn trong kỳ</h2><table><tr><td>Đã xong</td><td><b>'+a.done+'</b></td></tr><tr><td>No-show</td><td><b>'+a.noshow+'</b></td></tr><tr><td>Đã hủy</td><td><b>'+a.cancelled+'</b></td></tr><tr><td>Sắp tới (đã đặt/đã xác nhận)</td><td><b>'+a.upcoming+'</b></td></tr></table>'+
  '<h2 style="margin-top:16px">Khách lặn cần kéo ('+r.lapsed_count+')</h2>'+(r.lapsed.length?'<table><tr><th>Khách</th><th>Lặn</th><th>Nhận tin</th></tr>'+
- r.lapsed.slice(0,10).map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+c.last_visit_days+' ngày</td><td>'+(c.sms_opt_in?'<span class="pill green">Được gửi</span>':'<span class="pill red">Chưa opt-in</span>')+'</td></tr>').join("")+'</table>':'<p class="note">Không có khách lặn từ 45 ngày.</p>')+'</div></div>'}
+ r.lapsed.slice(0,10).map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+c.last_visit_days+' ngày</td><td>'+(c.sms_opt_in?'<span class="pill green">Được gửi</span>':'<span class="pill red">Chưa nhận tin</span>')+'</td></tr>').join("")+'</table>':'<p class="note">Không có khách lặn từ 45 ngày.</p>')+'</div></div>'}
 async function staff(){$("#app").innerHTML='<div class="card"><h2>Nhân viên</h2><p class="note">Đang tải…</p></div>';
  let r;try{r=await api("/api/staff")}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ _staffList=r.staff;
  $("#app").innerHTML='<div class="card"><h2>Tạo tài khoản nhân viên</h2><form id="staffForm">'+
  '<label>Tên nhân viên<input name="name" required></label><label>Email đăng nhập<input name="email" type="email" required></label>'+
  '<label>Mật khẩu tạm (từ 8 ký tự)<input name="password" type="password" required></label>'+
@@ -801,22 +870,22 @@ async function staff(){$("#app").innerHTML='<div class="card"><h2>Nhân viên</h
  '<div class="card"><h2>Tài khoản của tiệm ('+r.staff.length+')</h2><table><tr><th>Tên</th><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr>'+
  r.staff.map(u=>'<tr><td><b>'+esc(u.name)+'</b></td><td>'+esc(u.email)+'</td><td>'+roleName(u.role)+(u.role==="tech"?'<br><select onchange="linkStaffTech(\''+u.id+'\',this.value)" style="margin-top:6px"><option value="">Chưa gắn thợ</option>'+db.techs.map(t=>'<option value="'+t.id+'" '+(u.tech_id===t.id?"selected":"")+'>'+esc(t.name)+'</option>').join("")+'</select>':"")+'</td><td>'+(u.active?'<span class="pill green">Đang hoạt động</span>':'<span class="pill red">Đã khóa</span>')+'</td><td>'+
  (u.role==="owner"?"":'<button class="btn small" onclick="toggleStaff(\''+u.id+'\','+(u.active?0:1)+')">'+(u.active?"Khóa":"Mở khóa")+'</button> '+
- '<button class="btn small" onclick="resetStaffPw(\''+u.id+'\',\''+esc(u.name)+'\')">Đặt lại mật khẩu</button> '+
- '<button class="btn small" onclick="resetStaffToken(\''+u.id+'\',\''+esc(u.name)+'\')">Tạo mã đặt lại</button>')+'</td></tr>').join("")+'</table></div>';
+ '<button class="btn small" onclick="resetStaffPw(\''+u.id+'\')">Đặt lại mật khẩu</button> '+
+ '<button class="btn small" onclick="resetStaffToken(\''+u.id+'\')">Tạo mã đặt lại</button>')+'</td></tr>').join("")+'</table></div>';
  $("#staffForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/staff",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}))};
 }
 function linkStaffTech(id,techId){act(()=>api("/api/staff/"+id,{method:"PATCH",body:JSON.stringify({tech_id:techId})}),
  "Đã gắn tài khoản với thợ. Thợ chỉ xem ảnh mẫu của lịch được giao.")}
 function toggleStaff(id,active){if(confirm(active?"Mở khóa tài khoản này?":"Khóa tài khoản này? Nhân viên sẽ bị đăng xuất ngay."))act(()=>api("/api/staff/"+id,{method:"PATCH",body:JSON.stringify({active:!!active})}))}
-function resetStaffPw(id,name){const pw=prompt("Mật khẩu mới cho "+name+" (từ 8 ký tự)");if(!pw)return;
+function resetStaffPw(id){const name=(_staffList.find(x=>x.id===id)||{}).name||"nhân viên";const pw=prompt("Mật khẩu mới cho "+name+" (từ 8 ký tự)");if(!pw)return;
  act(async()=>{await api("/api/staff/"+id+"/reset-password",{method:"POST",body:JSON.stringify({new_password:pw})});alert("Đã đặt lại mật khẩu cho "+name+".")})}
-function resetStaffToken(id,name){act(async()=>{const r=await api("/api/staff/"+id+"/reset-token",{method:"POST",body:"{}"});
+function resetStaffToken(id){const name=(_staffList.find(x=>x.id===id)||{}).name||"nhân viên";act(async()=>{const r=await api("/api/staff/"+id+"/reset-token",{method:"POST",body:"{}"});
  prompt("Mã đặt lại cho "+name+" (hết hạn sau 60 phút). Đưa mã này cho nhân viên nhập ở màn hình đăng nhập:",r.token)})}
 async function audit(){$("#app").innerHTML='<div class="card"><h2>Nhật ký thao tác</h2><p class="note">Đang tải…</p></div>';
  let r;try{r=await api("/api/audit")}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
- $("#app").innerHTML='<div class="card"><h2>Nhật ký thao tác ('+r.entries.length+' gần nhất)</h2>'+
+ $("#app").innerHTML='<div class="card"><h2>Nhật ký thao tác ('+r.entries.length+' gần nhất)</h2><p class="note">Giờ hiển thị theo múi giờ tiệm ('+esc(me.timezone||"America/Chicago")+').</p>'+
  (r.entries.length?'<table><tr><th>Thời gian</th><th>Người làm</th><th>Thao tác</th><th>Chi tiết</th></tr>'+
- r.entries.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString("vi-VN"))+'</td><td>'+esc(x.actor_name)+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.detail)+'</td></tr>').join("")+'</table>':'<p class="note">Chưa có thao tác nào được ghi.</p>')+'</div>'}
+ r.entries.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString("vi-VN",{timeZone:me.timezone||"America/Chicago",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}))+'</td><td>'+esc(x.actor_name)+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.detail)+'</td></tr>').join("")+'</table>':'<p class="note">Chưa có thao tác nào được ghi.</p>')+'</div>'}
 function account(){
  $("#app").innerHTML='<div class="card login" style="margin:0"><h2>Tài khoản của tôi</h2>'+
  '<p class="note">'+esc(me.name)+' · '+esc(me.email)+' · '+roleName(me.role)+' · '+esc(me.salonName)+'</p>'+
@@ -884,7 +953,7 @@ async function inbox(){
   :'<p class="note">Chưa có hội thoại nào. Bấm mô phỏng gọi nhỡ ở trên để xem tin nhắn lại trông thế nào, hoặc chờ khách nhắn vào số Twilio của tiệm.</p>')+'</div>'+
  '<div class="card"><h2>'+(thread?esc(thread.name)+" · …"+esc(thread.phone.slice(-4)):"Chọn một hội thoại")+'</h2>'+
  (thread?'<div>'+thread.messages.map(x=>'<div class="bubble '+x.direction+'">'+esc(x.body)+
-   '<small>'+esc(kindLabel[x.kind]||x.kind)+' · '+esc(statusLabel[x.status]||x.status)+(x.simulated?" · mô phỏng, chưa gửi thật":"")+' · '+msgTime(x.created_at)+'</small></div>').join("")+'</div>'+
+   '<small>'+esc(msgKindLabel(x.kind))+' · '+esc(msgStatusLabel(x.status))+(x.simulated?" · mô phỏng, chưa gửi thật":"")+' · '+msgTime(x.created_at)+'</small></div>').join("")+'</div>'+
   (thread.opted_out?'<p class="err">Khách đã nhắn STOP — hệ thống chặn nhắn tiếp cho tới khi khách nhắn START.</p>'
   :'<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">'+
    '<button class="btn small" onclick="quickReply(\'price\')">Mẫu: báo giá</button>'+
@@ -922,6 +991,7 @@ async function waitlist(){
  $("#app").innerHTML='<div class="card"><h2>Danh sách chờ lấp chỗ hủy</h2><p class="note">Đang tải…</p></div>';
  let data;try{data=await api("/api/waitlist")}
  catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ _waitlistList=data.waitlist;
  const stPill=x=>({waiting:'<span class="pill gold">Đang chờ</span>',offered:'<span class="pill pink">Đã mời, chờ xác nhận</span>',
   booked:'<span class="pill green">Đã nhận chỗ</span>',cancelled:'<span class="pill red">Đã hủy</span>'}[x]||esc(x));
  $("#app").innerHTML=
@@ -929,7 +999,7 @@ async function waitlist(){
  '<p class="note">Khách muốn giờ đẹp mà hết chỗ thì cho vào đây. Khi có lịch bị hủy hoặc no-show, hệ thống tự nhắn mời khách chờ phù hợp nhất kèm link xác nhận hạn 30 phút; ai xác nhận trước được chỗ, hết hạn tự mời người tiếp theo. Chỉ nhắn khách đã đồng ý nhận tin. 7 ngày qua đã lấp <b>'+data.metrics.waitlist_filled_7d+'</b> chỗ, đang có <b>'+data.metrics.waitlist_waiting+'</b> khách chờ.</p>'+
  '<form id="wlForm">'+
  '<label>Khách quen (chọn hoặc nhập tay bên cạnh)<select name="customer_id" id="wlCust"><option value="">Nhập tay</option>'+
- db.customers.map(c=>'<option value="'+c.id+'">'+esc(c.name)+(c.sms_opt_in?"":" (chưa opt-in)")+'</option>').join("")+'</select></label>'+
+ db.customers.map(c=>'<option value="'+c.id+'">'+esc(c.name)+(c.sms_opt_in?"":" (chưa nhận tin)")+'</option>').join("")+'</select></label>'+
  '<label>Tên khách<input name="name" id="wlName" placeholder="Jane Smith"></label>'+
  '<label>Số điện thoại<input name="phone" id="wlPhone" placeholder="(713) 555-0142"></label>'+
  '<label>Dịch vụ<select name="service_id"><option value="">Dịch vụ bất kỳ</option>'+svcOptions()+'</select></label>'+
@@ -947,7 +1017,7 @@ async function waitlist(){
   '<td>'+stPill(w.status)+(w.offer&&w.status==="offered"?'<br><span class="note">Hạn xác nhận: '+msgTime(w.offer.expires_at)+'</span>':"")+
   (w.offer&&w.offer.status==="expired"?'<br><span class="note">Lời mời trước đã hết hạn</span>':"")+'</td>'+
   '<td>'+(w.status==="offered"&&w.offer?'<button class="btn small" onclick="expireOffer(\''+w.offer.id+'\')">Hết hạn, mời người tiếp theo</button> ':"")+
-  (["waiting","offered"].includes(w.status)?'<button class="btn small" onclick="cancelWaitlist(\''+w.id+'\',\''+esc(w.name)+'\')">Hủy chờ</button>':"")+'</td></tr>').join("")+'</table>'
+  (["waiting","offered"].includes(w.status)?'<button class="btn small" onclick="cancelWaitlist(\''+w.id+'\')">Hủy chờ</button>':"")+'</td></tr>').join("")+'</table>'
  :'<p class="note">Chưa có khách nào trong danh sách chờ. Thêm khách đầu tiên ở form trên, rồi hủy thử một lịch hẹn sắp tới để xem hệ thống tự mời.</p>')+'</div>';
  $("#wlCust").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);
   if(c){$("#wlName").value=c.name;$("#wlPhone").value=c.phone||""}};
@@ -959,7 +1029,7 @@ async function waitlist(){
 }
 async function expireOffer(id){try{const r=await api("/api/waitlist/offers/"+id+"/expire",{method:"POST",body:"{}"});
  await load();tab="waitlist";await waitlist();toast(r.message)}catch(e){alert(e.message)}}
-function cancelWaitlist(id,name){if(confirm("Hủy "+name+" khỏi danh sách chờ?"))
+function cancelWaitlist(id){const name=(_waitlistList.find(x=>x.id===id)||{}).name||"khách này";if(confirm("Hủy "+name+" khỏi danh sách chờ?"))
  act(()=>api("/api/waitlist/"+id,{method:"DELETE"}),"Đã hủy khỏi danh sách chờ.").then(()=>{tab="waitlist";waitlist()})}
 
 
@@ -975,7 +1045,7 @@ async function marketing(){$("#app").innerHTML='<div class="card"><h2>Marketing 
  try{mktData=await api("/api/marketing")}catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
  const d=mktData,m=d.metrics;
  const postCard=p=>'<div class="card"><p><b>'+esc(p.title||"Bài đăng")+'</b> · '+chanName(p.channel)+' · '+esc(p.when_text)+' (giờ tiệm) '+mktPill(p.status)+'</p>'+
-  '<textarea id="mktPost-'+p.id+'" rows="6">'+esc(p.content)+'</textarea>'+
+  '<textarea class="mkt-text" id="mktPost-'+p.id+'" rows="7">'+esc(p.content)+'</textarea>'+
   '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
   '<button class="btn small primary" onclick="mktPostStatus(\''+p.id+'\',\'approved\')">✓ Duyệt 1 chạm</button>'+
   '<button class="btn small" onclick="copyText(document.getElementById(\'mktPost-'+p.id+'\').value)">Copy bài để đăng tay</button>'+
@@ -986,7 +1056,7 @@ async function marketing(){$("#app").innerHTML='<div class="card"><h2>Marketing 
  const reviewCard=r=>'<div class="card"><p><b>'+("★".repeat(r.stars))+("☆".repeat(5-r.stars))+'</b> · '+esc(r.source)+' · '+esc(r.author||"Khách")+' '+mktPill(r.status)+
   (r.stars<=2&&r.status!=="posted"?' <span class="pill red">Review xấu — trả lời sớm</span>':"")+'</p>'+
   (r.body?'<div class="msg">'+esc(r.body)+'</div>':"")+
-  '<label>Câu trả lời soạn sẵn (tiếng Anh, sửa được)<textarea id="mktReview-'+r.id+'" rows="4">'+esc(r.reply_draft)+'</textarea></label>'+
+  '<label>Câu trả lời soạn sẵn (tiếng Anh, sửa được)<textarea class="mkt-text" id="mktReview-'+r.id+'" rows="5">'+esc(r.reply_draft)+'</textarea></label>'+
   '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
   '<button class="btn small primary" onclick="mktReviewStatus(\''+r.id+'\',\'approved\')">✓ Duyệt câu trả lời</button>'+
   '<button class="btn small" onclick="copyText(document.getElementById(\'mktReview-'+r.id+'\').value,\'Đã copy câu trả lời review.\')">Copy để dán trả lời</button>'+
@@ -1011,7 +1081,7 @@ async function marketing(){$("#app").innerHTML='<div class="card"><h2>Marketing 
  '<label>Kênh<select name="channel"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="google">Google</option></select></label>'+
  '<label>Ngày giờ đăng (giờ tiệm)<input name="starts_local" type="datetime-local" required value="'+nextSlotLocal()+'"></label>'+
  '<label>&nbsp;<button class="btn" style="width:100%">Thêm bài chờ duyệt</button></label>'+
- '<label style="grid-column:1/-1">Nội dung tiếng Anh<textarea name="content" rows="4" required placeholder="Weekday nail treat... Book online: '+esc(d.booking_link)+'"></textarea></label></form></div>'+
+ '<label style="grid-column:1/-1">Nội dung tiếng Anh<textarea class="mkt-text" name="content" rows="5" required placeholder="Weekday nail treat... Book online: '+esc(d.booking_link)+'"></textarea></label></form></div>'+
  (d.posts.length?d.posts.map(postCard).join(""):'<div class="card"><p class="note">Chưa có bài nào. Bấm sinh lịch bài mẫu ở trên.</p></div>')+
  '<div class="card"><h2>2. Banner mẫu tải PNG</h2>'+
  '<p class="note">Chọn mẫu theo dịp lễ hoặc giờ thấp điểm, sửa chữ, chọn màu, tải PNG 1080×1080 đăng fanpage hoặc in dán tiệm. Banner tự điền tên tiệm và QR/link đặt lịch.</p>'+
@@ -1031,7 +1101,7 @@ async function marketing(){$("#app").innerHTML='<div class="card"><h2>Marketing 
  '<label>Số sao<select name="stars"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>'+
  '<label>Tên khách<input name="author" placeholder="Ví dụ: Sarah M."></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Soạn câu trả lời</button></label>'+
- '<label style="grid-column:1/-1">Nội dung review khách viết<textarea name="body" rows="3" placeholder="Dán nguyên văn review vào đây"></textarea></label></form></div>'+
+ '<label style="grid-column:1/-1">Nội dung review khách viết<textarea class="mkt-text" name="body" rows="4" placeholder="Dán nguyên văn review vào đây"></textarea></label></form></div>'+
  (d.reviews.length?d.reviews.map(reviewCard).join(""):'<div class="card"><p class="note">Chưa nhập review nào. Có review mới trên Google/Facebook thì dán vào form trên để soạn trả lời.</p></div>')+
  '<div class="card"><h2>4. Ý tưởng quảng cáo giờ thấp điểm</h2>'+
  '<p class="note">Ngân sách quảng cáo chủ tiệm tự trả cho Facebook/Google, phía dịch vụ chỉ soạn nội dung và cài đặt. Không hứa kết quả; đo bằng lịch đặt online và bảng pilot trước/sau.</p>'+
@@ -1140,14 +1210,15 @@ function catalog(){
  '<label>Tên hiển thị tiếng Anh<input name="name" required value="'+esc(editing?.name||"")+'" placeholder="Gel manicure / French Almond"></label>'+
  '<label>Nhóm lọc<select name="category">'+["manicure","pedicure","gel","acrylic","design","package"]
   .map(k=>'<option value="'+k+'" '+((editing?.category||"manicure")===k?"selected":"")+'>'+catalogCatName(k)+'</option>').join("")+'</select></label>'+
- '<label>Giá từ / phụ thu mẫu (USD)<input name="price" type="number" min="0" step="0.01" value="'+(editing?.price??0)+'"></label>'+
+ '<label>Giá từ / phụ thu mẫu (USD)<input name="price" type="number" min="0" step="0.01" placeholder="Ví dụ: 85" value="'+(editing?editing.price:"")+'"></label>'+
  '<label>Thời lượng / thời gian thêm (phút)<input name="duration_mins" type="number" min="0" max="480" value="'+(editing?.duration_mins??60)+'"></label>'+
  '<label>Thứ tự hiển thị<input name="sort_order" type="number" value="'+(editing?.sort_order??((items.length+1)*10))+'"></label>'+
  '<label style="grid-column:1/-1">Mô tả ngắn tiếng Anh<textarea name="description" rows="3" placeholder="What the guest gets, finish, care notes...">'+esc(editing?.description||"")+'</textarea></label>'+
  '<div id="includedBox" style="grid-column:1/-1"><h3>Dịch vụ gồm trong gói (chọn ít nhất 2)</h3>'+
  db.services.map(svcItem=>'<label class="checkline"><input type="checkbox" name="included" value="'+svcItem.id+'" '+
   (editing?.included_service_ids?.includes(svcItem.id)?"checked":"")+'> '+esc(svcItem.name)+' · '+money(svcItem.price)+' · '+svcItem.mins+' phút</label>').join("")+'</div>'+
- '<label>Ảnh minh họa/mẫu (JPG/PNG/WebP, tự nén)<input type="file" accept="image/jpeg,image/png,image/webp" onchange="catalogPhoto(this.files[0])"></label>'+
+ '<div><span class="note" style="font-weight:600">Ảnh minh họa/mẫu (JPG/PNG/WebP, tự nén)</span><br>'+
+ '<label class="btn filepick">Chọn ảnh từ máy<input type="file" accept="image/jpeg,image/png,image/webp" onchange="catalogPhoto(this.files[0])"></label></div>'+
  '<div>'+(catalogImageData?'<img src="'+catalogImageData+'" style="width:180px;height:126px;object-fit:cover;border-radius:12px">':
   editing?.image_url?'<img data-auth-src="'+esc(editing.image_url)+'" style="width:180px;height:126px;object-fit:cover;border-radius:12px">':
   '<p class="note">Chưa có ảnh. Khách vẫn thấy tên/giá/thời lượng.</p>')+'</div>'+
@@ -1163,7 +1234,7 @@ function catalog(){
   '<div class="body"><span class="pill '+(x.visible?"green":"red")+'">'+(x.visible?"Đang hiện":"Đang ẩn")+'</span> '+
   '<span class="pill gold">'+catalogKindName(x.kind)+'</span>'+(x.featured?' <span class="pill pink">Nổi bật</span>':"")+
   '<h3>'+esc(x.name)+'</h3><p class="note">'+esc(x.description)+'</p>'+
-  '<p><b>'+(x.kind==="design"?"+":"từ ")+money(x.kind==="design"?x.extra_price:x.price)+'</b> · '+(x.kind==="design"?"+":"")+x.duration_mins+' phút · '+catalogCatName(x.category)+'</p>'+
+  '<p><b>'+(x.kind==="design"?"+":"từ\u00a0")+money(x.kind==="design"?x.extra_price:x.price)+'</b> · '+(x.kind==="design"?"+":"")+x.duration_mins+' phút · '+catalogCatName(x.category)+'</p>'+
   '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
   '<button class="btn small" onclick="editCatalog(\''+x.id+'\')">Sửa</button>'+
   '<button class="btn small" onclick="toggleCatalog(\''+x.id+'\','+(x.visible?0:1)+')">'+(x.visible?"Ẩn":"Hiện")+'</button>'+
@@ -1262,13 +1333,13 @@ async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò
   (p.delta_pct[key]===null?"—":(p.delta_pct[key]>=0?'<span class="pill green">+'+p.delta_pct[key]+'%</span>':'<span class="pill red">'+p.delta_pct[key]+'%</span>'))+'</td></tr>';
  $("#app").innerHTML=
  '<div class="card"><h2>Tiền bị rò — ước tính từ dữ liệu của chính tiệm</h2>'+
- '<div class="grid"><div class="card kpi"><b>'+money(r.total_realistic_month_usd)+'/tháng</b><span>Ước tính lấy lại được, theo giả định từng dòng dưới</span></div>'+
- '<div class="card kpi"><b>'+r.empty_chair_hours_week+' ghế-giờ</b><span>Ghế trống T2–T5 giờ thấp điểm, 7 ngày tới</span></div>'+
+ '<div class="grid"><div class="card kpi"><b>'+money(r.total_realistic_month_usd)+'</b><span>Mỗi tháng · ước tính lấy lại được, theo giả định từng dòng dưới</span></div>'+
+ '<div class="card kpi"><b>'+fmtNum(r.empty_chair_hours_week)+' ghế-giờ</b><span>Ghế trống T2–T5 giờ thấp điểm, 7 ngày tới</span></div>'+
  '<div class="card kpi"><b>'+r.lapsed_count+' khách</b><span>Lặn quá 45 ngày ('+r.lapsed_optin_count+' nhắn được)</span></div>'+
  '<div class="card kpi"><b>'+money(r.avg_ticket)+'</b><span>Trung bình/hóa đơn ('+r.bills_sample+' hóa đơn mẫu)</span></div></div>'+
  (r.v22?'<div class="grid">'+
  '<div class="card kpi"><b>'+r.v22.group_bookings_30d+' lịch nhóm</b><span>Đặt cho 2–6 người trong 30 ngày</span></div>'+
- '<div class="card kpi"><b>'+money(r.v22.deposit_held_usd)+'</b><span>Cọc đang chờ/đang giữ ('+r.v22.deposit_pending_count+' lịch chờ, '+money(r.v22.deposit_paid_held_usd)+' đã xác nhận)</span></div>'+
+ '<div class="card kpi"><b>'+money(r.v22.deposit_held_usd)+'</b><span>Cọc đã nhận đang giữ · chờ nhận '+money(r.v22.deposit_pending_usd)+' ('+r.v22.deposit_pending_count+' lịch chờ cọc)</span></div>'+
  '<div class="card kpi"><b>'+r.v22.noshow_with_deposit_30d+' no-show có cọc</b><span>'+money(r.v22.noshow_deposit_forfeited_usd)+' cọc mất theo chính sách trong 30 ngày</span></div>'+
  '<div class="card kpi"><b>'+r.v22.inspiration_photos_unviewed+' ảnh mẫu</b><span>Khách gửi khi đặt lịch, chưa xem</span></div></div>':"")+
  (r.v11?'<div class="grid">'+
@@ -1308,9 +1379,13 @@ async function setup(){$("#app").innerHTML='<div class="card"><h2>Cài đặt ti
  const sal=db.salon||{};const link=location.origin+"/book/"+(sal.slug||"");
  const steps=[
   {t:"1. Thông tin tiệm + múi giờ",done:st.steps[0].done,html:
-   '<form id="wzSalon" style="grid-template-columns:1fr 1fr"><label>Tên tiệm<input name="name" value="'+esc(sal.name||me.salonName)+'" required></label>'+
+   '<form id="wzSalon" class="setup-salon-form"><label>Tên tiệm<input name="name" value="'+esc(sal.name||me.salonName)+'" required></label>'+
    '<label>Múi giờ của tiệm<select name="timezone">'+["America/New_York","America/Chicago","America/Denver","America/Phoenix","America/Los_Angeles","Pacific/Honolulu"].map(z=>'<option '+(me.timezone===z?"selected":"")+'>'+z+'</option>').join("")+'</select></label>'+
-   '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu</button></label></form>'},
+   '<label>Số điện thoại tiệm (hiện trên trang khách)<input name="salon_phone" placeholder="(713) 555-0199" value="'+esc(sal.salon_phone||"")+'"></label>'+
+   '<label>Giờ mở cửa<input type="time" name="open_t" value="'+minToTime(sal.open_min??540)+'"></label>'+
+   '<label>Giờ đóng cửa<input type="time" name="close_t" value="'+minToTime(sal.close_min??1140)+'"></label>'+
+   '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu</button></label></form>'+
+   '<p class="note">Số điện thoại và giờ mở cửa hiện trên trang đặt lịch của khách để khách gọi khi cần.</p>'},
   {t:"2. Dịch vụ và giá (sửa nhanh)",done:st.steps[1].done,html:
    '<p class="note">Bảng mẫu đã có sẵn. Sửa giá ngay tại đây, dịch vụ nào tiệm không làm thì xóa ở tab Dịch vụ & giá.</p>'+
    db.services.map(x=>'<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><span style="flex:1"><b>'+esc(x.name)+'</b> · '+x.mins+' phút</span>'+
@@ -1343,7 +1418,9 @@ async function setup(){$("#app").innerHTML='<div class="card"><h2>Cài đặt ti
  (setupStep<steps.length-1?'<button class="btn primary" onclick="setupStep++;setup()">Bước tiếp theo →</button>'
   :'<button class="btn primary" onclick="finishSetup()">Hoàn tất cài đặt, vào dùng ngay</button>')+
  '<button class="btn" onclick="setupStep=Math.min(setupStep+1,'+(steps.length-1)+');setup()">Bỏ qua bước này</button></div></div>';
- const wz=$("#wzSalon");if(wz)wz.onsubmit=e=>{e.preventDefault();act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã lưu thông tin tiệm.").then(()=>{tab="setup"})};
+ const wz=$("#wzSalon");if(wz)wz.onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  f.open_min=timeToMin(f.open_t);f.close_min=timeToMin(f.close_t);delete f.open_t;delete f.close_t;
+  act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify(f)}),"Đã lưu thông tin tiệm.").then(()=>{tab="setup"})};
  const wt=$("#wzTech");if(wt)wt.onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   act(async()=>{const r=await api("/api/techs",{method:"POST",body:JSON.stringify({name:f.name,split_pct:+f.split_pct,skills:db.services.map(x=>x.id)})});
    if(f.shift!=="none"){const days=(f.shift==="weekday"?[1,2,3,4,5]:[0,1,2,3,4,5,6]).map(wd=>({weekday:wd,start_min:540,end_min:1140}));

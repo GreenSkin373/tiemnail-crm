@@ -1,5 +1,14 @@
 # TiệmNail CRM — backend thật v2.2.1
 
+## v2.2.2 (22/12/2026) — sửa toàn bộ lỗi QA
+
+- **Bảo mật/phân quyền:** thợ không nhận phone/spent/note khách, không thấy doanh thu toàn tiệm/tickets người khác/split thợ khác; chặn thợ tạo thợ, đổi trạng thái thợ khác, gửi winback, chạy reminders (giữ walk-in/checkout/đặt lịch/tạo khách). Checkout validate amount/tip hữu hạn trong trần, sai trả 400 tiếng Việt, làm tròn cent. FK customer/tech/service/pref-tech/skill chéo tenant bị chặn. Escape tên dịch vụ chống stored XSS. `readBody` đếm byte, ngừng tích lũy khi quá giới hạn, 413 theo ngữ cảnh, JSON hỏng 400.
+- **Header:** API/HTML `Cache-Control: private, no-store`, `X-Frame-Options: DENY` (kể cả `/book` vì trang khách không thiết kế nhúng iframe, chống clickjacking), favicon + `robots.txt` thật. CSP hiện là tối thiểu `frame-ancestors 'none'; object-src 'none'; base-uri 'self'` vì giao diện còn nhiều inline script/style; siết `script-src/style-src` cần refactor riêng.
+- **Nghiệp vụ:** `online_today` đếm booking tạo hôm nay theo giờ tiệm; winback chống trùng theo khách+ngày; ngày/email/phone/mode/report-days sai trả 400; cọc held chỉ gồm tiền đã nhận, pending tách riêng; lịch mẫu seed vào giờ mở cửa ban ngày.
+- **Điện thoại 390px:** hết tràn ngang mọi tab (bảng cuộn trong khung riêng + dòng “Vuốt ngang để xem thêm”), checkout khớp giá dịch vụ đang chọn, ghế hiện bận/tổng đúng, Việt hóa Bận/Rảnh/Nhận tin/mã tin nhắn, nhật ký + lịch hẹn theo giờ tiệm tiếng Việt, cài đặt 15 phút xếp dọc + thêm điện thoại/giờ mở cửa hiện trên trang khách, nút chọn ảnh tiếng Việt, giá mẫu để trống placeholder, ô màu marketing thấy swatch, textarea không cắt dòng, báo cáo xếp 2 cột, bỏ “.0” thừa, lưới KPI không mồ côi, bảng lương ghi rõ kỳ.
+- **Giới hạn ghi nhận:** trang khách dài với preview trước booking là chủ đích; token đăng nhập còn ở `localStorage` (rủi ro nếu có XSS, cần chuyển cookie httpOnly ở bản production); đăng nhập sai bị khóa sau 10 lần; xếp slot online theo first-fit có thể dồn một thợ; demo Vercel dùng DB tạm `/tmp`, không phải production/VPS.
+
+
 ## v2.2.1 — Đăng nhập gọn một thẻ (22/12/2026)
 
 - Màn đăng nhập rút thành một thẻ gọn giữa màn hình: logo/tên ngắn, email, mật khẩu có nút Hiện/Ẩn, nút Đăng nhập, hai link nhỏ Quên mật khẩu? / Mở tiệm mới. Bỏ cột giới thiệu dài và tính năng khỏi màn đăng nhập; quên mật khẩu và mở tiệm là màn riêng bấm link mới mở, có nút quay lại. Điện thoại phổ biến không phải cuộn. Logic auth/API giữ nguyên. Ảnh chụp `screenshots-v2-2-1/`.
