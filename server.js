@@ -2058,7 +2058,7 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "2.2.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "2.2.1" });
     // --- v2.1: font Be Vietnam Pro nhúng trong repo (OFL), không phụ thuộc mạng ngoài ---
     if (p === "/fonts.css" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=31536000, immutable",

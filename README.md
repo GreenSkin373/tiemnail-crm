@@ -1,4 +1,8 @@
-# TiệmNail CRM — backend thật v2.2
+# TiệmNail CRM — backend thật v2.2.1
+
+## v2.2.1 — Đăng nhập gọn một thẻ (22/12/2026)
+
+- Màn đăng nhập rút thành một thẻ gọn giữa màn hình: logo/tên ngắn, email, mật khẩu có nút Hiện/Ẩn, nút Đăng nhập, hai link nhỏ Quên mật khẩu? / Mở tiệm mới. Bỏ cột giới thiệu dài và tính năng khỏi màn đăng nhập; quên mật khẩu và mở tiệm là màn riêng bấm link mới mở, có nút quay lại. Điện thoại phổ biến không phải cuộn. Logic auth/API giữ nguyên. Ảnh chụp `screenshots-v2-2-1/`.
 
 ## v2.2.0 — Xem trước dịch vụ/gói/mẫu, đặt nhóm, ảnh mẫu, cọc chống no-show (22/12/2026)
 

@@ -123,15 +123,6 @@ hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 body.auth #sidebar,body.auth #topbar,body.auth #quickbar{display:none!important}
 body.auth{background:radial-gradient(900px 520px at 85% -10%,#F3D9E3,transparent 60%),radial-gradient(700px 500px at -10% 110%,#FBF0DC,transparent 55%),var(--bg)}
 body.auth main{max-width:1080px;padding:48px 22px 70px}
-.auth-wrap{display:grid;grid-template-columns:1.05fr .95fr;gap:34px;align-items:start}
-.auth-hero{padding:26px 6px}
-.auth-hero .mark{width:56px;height:56px;border-radius:18px;background:linear-gradient(135deg,#E9A9C3,#8A2F5B);display:flex;align-items:center;justify-content:center;font-family:var(--font);font-size:28px;color:#fff;margin-bottom:20px;box-shadow:0 16px 30px -14px rgba(110,36,71,.7)}
-.auth-hero h1{font-family:var(--font);font-size:42px;line-height:1.16;font-weight:600;margin:0 0 14px;color:var(--plum)}
-.auth-hero p{color:var(--ink2);font-size:17px;line-height:1.7;margin:0 0 22px}
-.auth-hero ul{list-style:none;padding:0;margin:0;display:grid;gap:13px}
-.auth-hero li{display:flex;gap:12px;align-items:flex-start;font-size:15px;color:var(--ink)}
-.auth-hero li b{color:var(--plum)}
-.auth-hero .tick{flex:none;width:24px;height:24px;border-radius:999px;background:var(--greenbg);color:var(--green);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;margin-top:1px}
 .card.login{padding:28px 30px;border-radius:22px}
 .card.login h2{font-size:22px;margin-top:6px}
 .card.login form{grid-template-columns:1fr}
@@ -153,9 +144,6 @@ body.auth main{max-width:1080px;padding:48px 22px 70px}
  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
  th,td{white-space:nowrap}
  td .note{white-space:normal}
- .auth-wrap{grid-template-columns:1fr;gap:8px}
- .auth-hero{padding:8px 2px}
- .auth-hero h1{font-size:32px}
  #quickbar{display:grid!important;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:60;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);border-top:1px solid var(--line2);padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
  #quickbar button{background:transparent;border:0;color:var(--ink2);font-size:12px;font-weight:600;padding:7px 2px;border-radius:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px}
  #quickbar button svg{width:21px;height:21px}
@@ -173,7 +161,7 @@ body.auth main{max-width:1080px;padding:48px 22px 70px}
 :root{--font:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
 body{font-family:var(--font);font-size:15px;line-height:1.6;font-variant-numeric:tabular-nums}
 button,input,select,textarea{font-family:var(--font)}
-.brand b,#pageTitle,.card h2,h2,.kpi b,.hero .big,.hero-side b,.auth-hero h1,.auth-hero .mark,.brand .mark{font-family:var(--font)}
+.brand b,#pageTitle,.card h2,h2,.kpi b,.hero .big,.hero-side b,.brand .mark{font-family:var(--font)}
 #pageTitle{font-size:24px;font-weight:700;letter-spacing:-.01em}
 .card h2,h2{font-size:18px;font-weight:700;letter-spacing:-.01em}
 .card{padding:24px;margin-bottom:16px}
@@ -202,8 +190,6 @@ input,select,textarea{font-size:16px}
 .two{gap:16px}
 .alert{font-size:15px;padding:16px;margin:8px 0}
 .msg,.bubble{font-size:15px}
-.auth-hero h1{font-size:36px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
-.auth-hero p{font-size:16px}
 .brand b{font-size:19px;font-weight:700}
 #tabs button,.drawer-nav button{font-size:15px;font-weight:600;min-height:44px}
 .navgroup{font-size:13px;letter-spacing:.08em}
@@ -220,7 +206,6 @@ input,select,textarea{font-size:16px}
  .hero .big{font-size:42px}
  .statstrip{padding:8px 16px}
  .statstrip .stat{padding:8px 14px 8px 0;margin-right:14px}
- .auth-hero h1{font-size:28px}
 }
 
 /* ---------- v2.1b: sạch, khoảng trắng rộng, màu nhấn tiết chế ---------- */
@@ -269,6 +254,29 @@ th{white-space:nowrap}
 .photo-grid{display:flex;gap:10px;flex-wrap:wrap}.photo-grid img{width:150px;height:150px;object-fit:cover;border-radius:14px;border:1px solid var(--line2)}
 .deposit-note{border:1px solid #EAD9A8;background:#FFFBEB;border-radius:14px;padding:14px 16px}
 @media(max-width:640px){.cataloggrid{grid-template-columns:1fr}.modal-box{padding:16px}}
+
+/* ---------- v2.2.1: đăng nhập gọn một thẻ ---------- */
+body.auth main{max-width:none;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.auth-card{width:min(400px,100%);background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:30px 28px 24px}
+.auth-brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.auth-brand .mark{width:44px;height:44px;flex:none;border-radius:14px;background:linear-gradient(135deg,#E9A9C3,#8A2F5B);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#fff}
+.auth-brand b{font-size:20px;color:var(--plum);display:block;line-height:1.25}
+.auth-brand span{font-size:13px;color:var(--muted)}
+.auth-card h2{font-size:20px;margin:0 0 16px}
+.auth-card form{grid-template-columns:1fr;gap:12px}
+.auth-card input{padding:13px 14px}
+.auth-card .btn.primary{width:100%;min-height:50px;font-size:16px;margin-top:2px}
+.auth-card .btn{width:100%;min-height:48px}
+.pw-wrap{position:relative}
+.pw-wrap input{padding-right:64px}
+.pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(calc(-50% + 3px));background:none;border:0;color:var(--plum2);font-size:13px;font-weight:600;cursor:pointer;padding:8px;min-height:40px}
+.auth-links{display:flex;justify-content:space-between;gap:12px;margin-top:16px}
+.auth-links button,.auth-back{background:none;border:0;color:var(--plum2);font-size:14px;font-weight:600;cursor:pointer;padding:6px 0;min-height:40px}
+.auth-links button:hover,.auth-back:hover{text-decoration:underline}
+.auth-demo{margin:14px 0 0;text-align:center;font-size:13px;color:var(--muted)}
+.auth-card .err{color:#B3261E;background:#FDECEA;border-radius:12px;padding:10px 12px;font-size:14px;margin:0 0 14px}
+.auth-card hr{margin:18px 0}
+@media(max-width:860px){body.auth main{padding:16px 14px}.auth-card{padding:24px 20px 20px}}
 </style></head><body>
 <div id="shell">
 <aside id="sidebar">
@@ -351,30 +359,46 @@ async function load(){me=await api("/api/me");db=await api("/api/state");
  const who="<b>"+esc(me.name)+"</b>"+roleName(me.role)+" · "+esc(me.salonName);
  if($("#sideWho"))$("#sideWho").innerHTML=who;if($("#drawerWho"))$("#drawerWho").textContent=me.name+" · "+roleName(me.role);
  document.body.classList.remove("auth");render()}
-function showLogin(msg=""){document.body.classList.add("auth");$("#tabs").innerHTML="";$("#quickbar").innerHTML="";
- $("#app").innerHTML='<div class="auth-wrap"><div class="auth-hero"><div class="mark">N</div><h1>Lấp ghế trống, giữ khách quen — cho chủ tiệm Việt tại Mỹ.</h1><p>Quản lý lịch hẹn, chia turn công bằng, lương thợ minh bạch và marketing làm thay, tất cả bằng tiếng Việt. Khách của tiệm đặt lịch và nhận tin bằng tiếng Anh.</p><ul><li><span class="tick">✓</span><span><b>Gọi nhỡ được nhắn lại</b> kèm link đặt lịch, kể cả ngoài giờ.</span></li><li><span class="tick">✓</span><span><b>Chỗ hủy có người lấp ngay</b> từ danh sách chờ.</span></li><li><span class="tick">✓</span><span><b>Bài đăng fanpage, banner, trả lời review</b> soạn sẵn, chủ duyệt một chạm.</span></li></ul></div><div class="card login"><h2>Đăng nhập</h2>'+(msg?'<p class="err">'+esc(msg)+'</p>':"")+
- '<form id="loginForm" style="grid-template-columns:1fr"><label>Email<input name="email" type="email" required value="owner@lotus.example"></label>'+
- '<label>Mật khẩu<input name="password" type="password" required></label><button class="btn primary">Đăng nhập</button></form>'+
- '<p class="note">Tài khoản demo: owner@lotus.example / Demo1234!</p>'+
- '<h2>Quên mật khẩu</h2><form id="forgotForm" style="grid-template-columns:1fr"><label>Email<input name="email" type="email" required></label>'+
- '<button class="btn">Xin mã đặt lại mật khẩu</button></form>'+
- '<p class="note">Mã đặt lại gửi qua email khi máy chủ đã cấu hình SMTP (lên VPS). Bản demo chưa có email: nhờ chủ tiệm đặt lại giúp trong tab Nhân viên, hoặc chủ tạo mã rồi đưa cho anh/chị nhập ở dưới.</p>'+
- '<form id="resetForm" style="grid-template-columns:1fr"><label>Mã đặt lại (chủ tiệm đưa)<input name="token" required></label>'+
- '<label>Mật khẩu mới (từ 8 ký tự)<input name="new_password" type="password" required></label>'+
- '<button class="btn">Đặt lại mật khẩu</button></form><hr style="border-color:var(--line)">'+
- '<h2>Mở tiệm mới</h2><form id="regForm" style="grid-template-columns:1fr"><label>Tên tiệm<input name="salonName" required></label>'+
- '<label>Tên chủ tiệm<input name="name"></label><label>Email<input name="email" type="email" required></label>'+
- '<label>Mật khẩu (từ 8 ký tự)<input name="password" type="password" required></label>'+
- '<label>Múi giờ của tiệm<select name="timezone"><option>America/New_York</option><option selected>America/Chicago</option><option>America/Denver</option><option>America/Phoenix</option><option>America/Los_Angeles</option><option>Pacific/Honolulu</option></select></label>'+
- '<button class="btn primary">Tạo tài khoản tiệm</button></form></div></div>';
+function authShell(title,inner){return '<div class="auth-card"><div class="auth-brand"><div class="mark">N</div><div><b>TiệmNail</b><span>CRM cho chủ tiệm Việt</span></div></div><h2>'+title+'</h2>'+inner+'</div>'}
+function pwField(label,name,attrs=""){return '<label>'+label+'<span class="pw-wrap" style="display:block"><input name="'+name+'" type="password" required '+attrs+'><button type="button" class="pw-toggle" onclick="togglePw(this)">Hiện</button></span></label>'}
+function togglePw(btn){const inp=btn.parentElement.querySelector("input");const show=inp.type==="password";inp.type=show?"text":"password";btn.textContent=show?"Ẩn":"Hiện";inp.focus()}
+function showLogin(msg="",view="login"){document.body.classList.add("auth");$("#tabs").innerHTML="";$("#quickbar").innerHTML="";
+ const err=msg?'<p class="err">'+esc(msg)+'</p>':"";
+ if(view==="forgot"){
+  $("#app").innerHTML=authShell("Quên mật khẩu",err+
+   '<form id="forgotForm"><label>Email<input name="email" type="email" required autocomplete="email"></label>'+
+   '<button class="btn primary">Xin mã đặt lại mật khẩu</button></form>'+
+   '<p class="note" style="margin:12px 0 0">Mã gửi qua email khi máy chủ đã cấu hình SMTP, hoặc chủ tiệm tạo mã trong tab Nhân viên rồi đưa cho anh/chị.</p><hr>'+
+   '<form id="resetForm"><label>Mã đặt lại (chủ tiệm đưa)<input name="token" required></label>'+
+   pwField("Mật khẩu mới (từ 8 ký tự)","new_password",'autocomplete="new-password"')+
+   '<button class="btn">Đặt lại mật khẩu</button></form>'+
+   '<button class="auth-back" onclick="showLogin()">← Quay lại đăng nhập</button>');
+  $("#forgotForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+   try{const r=await api("/api/forgot-password",{method:"POST",body:JSON.stringify(f)});alert(r.message)}catch(err2){alert(err2.message)}};
+  $("#resetForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+   try{await api("/api/reset-password",{method:"POST",body:JSON.stringify(f)});alert("Đã đặt lại mật khẩu. Đăng nhập bằng mật khẩu mới.");showLogin()}catch(err2){alert(err2.message)}};
+  return}
+ if(view==="register"){
+  $("#app").innerHTML=authShell("Mở tiệm mới",err+
+   '<form id="regForm"><label>Tên tiệm<input name="salonName" required></label>'+
+   '<label>Tên chủ tiệm<input name="name" autocomplete="name"></label>'+
+   '<label>Email<input name="email" type="email" required autocomplete="email"></label>'+
+   pwField("Mật khẩu (từ 8 ký tự)","password",'autocomplete="new-password"')+
+   '<label>Múi giờ của tiệm<select name="timezone"><option>America/New_York</option><option selected>America/Chicago</option><option>America/Denver</option><option>America/Phoenix</option><option>America/Los_Angeles</option><option>Pacific/Honolulu</option></select></label>'+
+   '<button class="btn primary">Tạo tài khoản tiệm</button></form>'+
+   '<button class="auth-back" onclick="showLogin()">← Đã có tài khoản, đăng nhập</button>');
+  $("#regForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+   try{const r=await api("/api/register",{method:"POST",body:JSON.stringify(f)});token=r.token;localStorage.setItem("tn-token",token);load()}catch(err2){showLogin(err2.message,"register")}};
+  return}
+ $("#app").innerHTML=authShell("Đăng nhập",err+
+  '<form id="loginForm"><label>Email<input name="email" type="email" required autocomplete="email" value="owner@lotus.example"></label>'+
+  pwField("Mật khẩu","password",'autocomplete="current-password"')+
+  '<button class="btn primary">Đăng nhập</button></form>'+
+  '<div class="auth-links"><button type="button" onclick="showLogin(\'\',\'forgot\')">Quên mật khẩu?</button>'+
+  '<button type="button" onclick="showLogin(\'\',\'register\')">Mở tiệm mới</button></div>'+
+  '<p class="auth-demo">Demo: owner@lotus.example / Demo1234!</p>');
  $("#loginForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
-  try{const r=await api("/api/login",{method:"POST",body:JSON.stringify(f)});token=r.token;localStorage.setItem("tn-token",token);load()}catch(err){showLogin(err.message)}};
- $("#forgotForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
-  try{const r=await api("/api/forgot-password",{method:"POST",body:JSON.stringify(f)});alert(r.message)}catch(err){alert(err.message)}};
- $("#resetForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
-  try{await api("/api/reset-password",{method:"POST",body:JSON.stringify(f)});alert("Đã đặt lại mật khẩu. Đăng nhập bằng mật khẩu mới.")}catch(err){alert(err.message)}};
- $("#regForm").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
-  try{const r=await api("/api/register",{method:"POST",body:JSON.stringify(f)});token=r.token;localStorage.setItem("tn-token",token);load()}catch(err){showLogin(err.message)}};
+  try{const r=await api("/api/login",{method:"POST",body:JSON.stringify(f)});token=r.token;localStorage.setItem("tn-token",token);load()}catch(err2){showLogin(err2.message)}};
 }
 function pill(s){const m={free:["green","Rảnh"],busy:["pink","Đang làm khách"],off:["red","Nghỉ"],confirmed:["green","Đã xác nhận"],booked:["gold","Đã đặt"],done:["green","Xong"],noshow:["red","No-show"],cancelled:["red","Đã hủy"]};const x=m[s]||["",s];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
 function render(){document.body.classList.remove("auth");toggleDrawer(false);
