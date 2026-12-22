@@ -78,7 +78,7 @@ function seedSalon(salonId) {
 }
 
 // Demo salon on first boot so the owner can log in immediately. Change/disable in production.
-const SEED_DEMO = process.env.SEED_DEMO === "true" || (process.env.NODE_ENV !== "production" && process.env.SEED_DEMO !== "false");
+const SEED_DEMO = process.env.SEED_DEMO === "true" || !!process.env.VERCEL || (process.env.NODE_ENV !== "production" && process.env.SEED_DEMO !== "false");
 if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lotus.example")) {
   const salonId = id("sal_");
   db.prepare("INSERT INTO salons(id,name,timezone,created_at) VALUES(?,?,?,?)").run(salonId, "Lotus Nail Spa (demo)", "America/Chicago", now());
