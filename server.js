@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const PORT = process.env.PORT || 8787;
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, "tiemnail.db");
+const DB_PATH = process.env.DB_PATH || (process.env.VERCEL ? "/tmp/tiemnail-demo.db" : path.join(__dirname, "tiemnail.db"));
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
 
@@ -104,7 +104,7 @@ function seedSalon(salonId) {
 
 // Demo salon on first boot so the owner can log in immediately. Change/disable in production.
 const SEED_DEMO = process.env.SEED_DEMO === "true" || !!process.env.VERCEL || (process.env.NODE_ENV !== "production" && process.env.SEED_DEMO !== "false");
-if (SEED_DEMO && !db.prepare("SELECT COUNT(*) c FROM users").get().c) {
+if (SEED_DEMO && !db.prepare("SELECT id FROM users WHERE email=?").get("owner@lotus.example")) {
   const salonId = id("sal_");
   db.prepare("INSERT INTO salons(id,name,timezone,created_at) VALUES(?,?,?,?)").run(salonId, "Lotus Nail Spa (demo)", "America/Chicago", now());
   db.prepare("INSERT INTO users(id,salon_id,name,email,pass_hash,role,created_at) VALUES(?,?,?,?,?,?,?)").run(
@@ -281,7 +281,7 @@ function loginBlocked(key) {
 function loginFailed(key) {
   const arr = loginFails.get(key) || []; arr.push(Date.now()); loginFails.set(key, arr);
 }
-const server = http.createServer(async (req, res) => {
+const handler = async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
   try {
@@ -721,8 +721,10 @@ const server = http.createServer(async (req, res) => {
     console.error(e);
     return json(res, 500, { error: "Lỗi máy chủ." });
   }
-});
-server.listen(PORT, () => console.log(`TiệmNail CRM backend: http://localhost:${PORT}  DB: ${DB_PATH}  env: ${process.env.NODE_ENV || "development"}  demo-seed: ${SEED_DEMO}`));
+};
+const server = http.createServer(handler);
+module.exports = handler;
+if (require.main === module) server.listen(PORT, () => console.log(`TiệmNail CRM backend: http://localhost:${PORT}  DB: ${DB_PATH}  env: ${process.env.NODE_ENV || "development"}  demo-seed: ${SEED_DEMO}`));
 for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => {
   console.log(sig + " — đóng máy chủ, chốt dữ liệu SQLite...");
   server.close(() => { try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); db.close(); } catch {} process.exit(0); });
