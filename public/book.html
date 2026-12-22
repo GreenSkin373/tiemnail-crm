@@ -2,29 +2,39 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Book an appointment</title>
 <style>
-:root{--bg:#16101a;--card:#241627;--card2:#2e1b31;--ink:#f7eef5;--muted:#c9aec4;--pink:#ff7eb6;--gold:#ffc857;--green:#5ee0a0;--red:#ff8a8a;--line:#4a2c4d}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-main{max-width:640px;margin:auto;padding:22px 16px 60px}
-h1{font-size:28px;margin:0 0 4px}.sub{color:var(--muted);line-height:1.5;margin:0 0 18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:14px}
-h2{font-size:17px;margin:0 0 12px}.note{color:var(--muted);font-size:13px;line-height:1.6}
-.opts{display:grid;grid-template-columns:1fr 1fr;gap:9px}
-.opt{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:13px;text-align:left;cursor:pointer;font-size:15px}
-.opt b{display:block}.opt span{color:var(--muted);font-size:13px}
-.opt.on{border-color:var(--pink);background:#3a1f3d;outline:2px solid var(--pink)}
-.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
-.slot{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:11px;padding:13px 6px;font-size:15px;font-weight:700;cursor:pointer}
-.slot.on{background:var(--pink);color:#2a0f20;border-color:var(--pink)}
-label{font-size:14px;color:var(--muted);display:block;margin-bottom:12px}
-input[type=text],input[type=tel],input[type=date],input[type=time],select{width:100%;margin-top:6px;background:#1b1120;color:var(--ink);border:1px solid var(--line);border-radius:11px;padding:13px;font-size:16px}
-.check{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:14px;line-height:1.5}
-.check input{width:20px;height:20px;margin-top:2px;flex:none}
-.btn{width:100%;background:var(--pink);color:#2a0f20;border:0;border-radius:13px;padding:16px;font-size:17px;font-weight:800;cursor:pointer}
-.btn:disabled{opacity:.45;cursor:not-allowed}
-.err{color:var(--red);font-weight:700;line-height:1.5}
-.ok{border-color:var(--green)}.ok h2{color:var(--green);font-size:21px}
+:root{--bg:#FAF5EF;--surface:#fff;--ink:#33222A;--ink2:#6E5A63;--muted:#9A8590;--plum:#6E2447;--plum2:#8A2F5B;--rose:#C2547C;--blush:#F9E8EE;--gold:#B07F3C;--green:#2E7D5B;--greenbg:#E2F2E9;--red:#B23A48;--line:#EFE0D6;--line2:#E5D2C4;--serif:Georgia,'Times New Roman',serif}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(760px 420px at 90% -10%,#F3D9E3,transparent 60%),radial-gradient(620px 420px at -10% 110%,#FBF0DC,transparent 55%),var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:16px;line-height:1.55}
+main{max-width:640px;margin:auto;padding:44px 18px 70px}
+.eyebrow{font-size:12px;font-weight:750;letter-spacing:.16em;text-transform:uppercase;color:var(--rose);margin:0 0 8px}
+h1{font-family:var(--serif);font-size:38px;line-height:1.15;font-weight:600;color:var(--plum);margin:0 0 8px}
+.sub{color:var(--ink2);line-height:1.65;margin:0 0 24px;font-size:16.5px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:24px;margin-bottom:16px;box-shadow:0 1px 2px rgba(80,40,60,.05),0 14px 34px -22px rgba(80,40,60,.35)}
+h2{font-family:var(--serif);font-size:20px;font-weight:600;margin:0 0 14px}
+.note{color:var(--ink2);font-size:14px;line-height:1.65}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.opt{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:15px;padding:15px;text-align:left;cursor:pointer;font-size:15.5px;font-family:inherit;transition:all .15s}
+.opt:hover{border-color:var(--rose)}
+.opt b{display:block;font-size:16px}
+.opt span{color:var(--ink2);font-size:13.5px}
+.opt.on{border-color:var(--plum2);background:var(--blush);box-shadow:0 0 0 3px var(--blush)}
+.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.slot{background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:14px 6px;font-size:15.5px;font-weight:700;cursor:pointer;font-family:inherit;transition:all .15s}
+.slot:hover{border-color:var(--rose)}
+.slot.on{background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border-color:transparent}
+label{font-size:14px;font-weight:650;color:var(--ink2);display:block;margin-bottom:14px}
+input[type=text],input[type=tel],input[type=date],input[type=time],select{width:100%;margin-top:7px;background:#FDF9F4;color:var(--ink);border:1.5px solid var(--line2);border-radius:13px;padding:13px 14px;font-size:16px;font-family:inherit}
+input:focus,select:focus{outline:0;border-color:var(--rose);box-shadow:0 0 0 4px var(--blush);background:#fff}
+.check{display:flex;gap:11px;align-items:flex-start;color:var(--ink);font-size:14.5px;line-height:1.55;font-weight:500}
+.check input{width:21px;height:21px;margin-top:2px;flex:none;accent-color:var(--plum2)}
+.btn{width:100%;background:linear-gradient(135deg,var(--plum2),var(--plum));color:#fff;border:0;border-radius:15px;padding:17px;font-size:17px;font-weight:750;cursor:pointer;font-family:inherit;box-shadow:0 14px 26px -14px rgba(110,36,71,.75)}
+.btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.err{color:var(--red);font-weight:650;line-height:1.55}
+.ok{border-color:#BFE3D2;background:var(--greenbg)}
+.ok h2{color:var(--green);font-size:23px}
+@media(max-width:520px){main{padding:30px 14px 60px}h1{font-size:31px}.opts{grid-template-columns:1fr}.card{padding:19px}}
 </style></head><body><main>
-<h1 id="salonName">Book an appointment</h1>
+<p class="eyebrow">Book online · No account needed</p><h1 id="salonName">Book an appointment</h1>
 <p class="sub" id="salonSub">Pick a service, a technician and a time. It takes under a minute.</p>
 <div id="app"><div class="card"><p class="note">Loading…</p></div></div>
 </main>

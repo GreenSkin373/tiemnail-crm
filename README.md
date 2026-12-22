@@ -1,5 +1,10 @@
 # TiệmNail CRM — bản demo tạm trên Vercel
 
+## v2.0.0 — Thiết kế lại toàn bộ giao diện (22/12/2026)
+
+Frontend mới chuẩn thương mại: nền ngà ấm, đỏ mận/hồng phấn, thanh bên điều hướng theo nhóm Vận hành/Khách hàng/Quản lý, màn hình Tổng quan doanh thu hôm nay thật to + ghế bận/trống trực quan, điện thoại có thanh nút dưới + menu Thêm, trang đăng nhập và đặt lịch online thiết kế lại. Backend/API/dữ liệu giữ nguyên v1.2, không mất tính năng. Ảnh chụp kiểm chứng ở thư mục `screenshots-v2/` cạnh gói này.
+
+
 Bản này chỉ để xem và bấm thử qua link công khai. **Không dùng cho tiệm thật:**
 
 - Dữ liệu SQLite nằm trong thư mục tạm của Vercel, có thể mất/reset bất cứ lúc nào khi hàm khởi động lại.
