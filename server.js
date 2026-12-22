@@ -270,14 +270,20 @@ function lastVisitDays(c) {
   return c.last_visit_days || 0;
 }
 function queueMessage(salonId, customerId, toName, kind, body, dedupeKey) {
-  const r = db.prepare(`INSERT OR IGNORE INTO messages(id,salon_id,customer_id,to_name,kind,body,status,dedupe_key,created_at)
-    VALUES(?,?,?,?,?,?,'queued',?,?)`).run(id("msg_"), salonId, customerId || "", toName, kind, body, dedupeKey || null, now());
+  let phone = "";
+  if (customerId) {
+    const c = db.prepare("SELECT phone FROM customers WHERE id=? AND salon_id=?").get(customerId, salonId);
+    if (c) phone = normPhone(c.phone);
+  }
+  const r = db.prepare(`INSERT OR IGNORE INTO messages(id,salon_id,customer_id,to_name,kind,body,status,dedupe_key,created_at,phone,direction)
+    VALUES(?,?,?,?,?,?,'queued',?,?,?,'out')`).run(id("msg_"), salonId, customerId || "", toName, kind, body, dedupeKey || null, now(), phone);
   return r.changes > 0;
 }
 // Reminder engine: confirmation on booking, then 48h and 24h reminders.
 // Runs every minute; dedupe_key guarantees each reminder is queued exactly once,
 // even across restarts or overlapping runs. Only customers who opted in get texts.
 function runReminders(nowMs = Date.now()) {
+  try { expireWaitlistOffers(nowMs); } catch (e) { /* bảng v1.1 tạo ở dưới, lần chạy đầu có thể chưa sẵn */ }
   const rows = db.prepare(`SELECT a.*, s.name salon_name, s.timezone tz, c.name customer_name, c.sms_opt_in,
       sv.name service_name, t.name tech_name
     FROM appointments a JOIN salons s ON s.id=a.salon_id
@@ -491,16 +497,21 @@ async function sendQueuedMessages(salonId, limit = 50) {
   if (!twilioConfig(salonId))
     return { configured: false, sent: 0, failed: 0, skipped: 0,
       message: "Chưa cấu hình Twilio — tin vẫn nằm hàng đợi, chưa gửi thật." };
-  const rows = db.prepare(`SELECT m.*, c.phone, c.sms_opt_in FROM messages m
+  const rows = db.prepare(`SELECT m.*, c.phone cust_phone, c.sms_opt_in FROM messages m
     LEFT JOIN customers c ON c.id=m.customer_id
-    WHERE m.salon_id=? AND m.status='queued' ORDER BY m.created_at ASC LIMIT ?`).all(salonId, limit);
+    WHERE m.salon_id=? AND m.status='queued' AND COALESCE(m.direction,'out')='out'
+    ORDER BY m.created_at ASC LIMIT ?`).all(salonId, limit);
   let sent = 0, failed = 0, skipped = 0;
+  const marketingKinds = ["winback", "review_rebook", "confirmation", "reminder_48h", "reminder_24h"];
   for (const m of rows) {
-    if (!m.phone || !m.sms_opt_in) {
+    const phone = m.phone || normPhone(m.cust_phone || "");
+    const optedOut = phone && db.prepare("SELECT id FROM sms_optouts WHERE salon_id=? AND phone=?").get(salonId, phone);
+    if (!phone || optedOut || (marketingKinds.includes(m.kind) && m.customer_id && !m.sms_opt_in)) {
       db.prepare("UPDATE messages SET status='skipped',send_error=? WHERE id=?")
-        .run(!m.phone ? "Khách không có số điện thoại" : "Khách chưa đồng ý nhận tin", m.id);
+        .run(!phone ? "Khách không có số điện thoại" : optedOut ? "Khách đã nhắn STOP" : "Khách chưa đồng ý nhận tin", m.id);
       skipped++; continue;
     }
+    m.phone = phone;
     try {
       const r = await sendSms(salonId, m.phone, m.body);
       db.prepare("UPDATE messages SET status='sent',sent_at=?,provider_sid=?,send_error='' WHERE id=?")
@@ -513,6 +524,259 @@ async function sendQueuedMessages(salonId, limit = 50) {
     }
   }
   return { configured: true, sent, failed, skipped };
+}
+
+
+// --- v1.1: gọi nhỡ nhắn lại + hộp thư 2 chiều + danh sách chờ lấp chỗ hủy ---
+addColumn("salons", "missed_call_enabled", "missed_call_enabled INTEGER NOT NULL DEFAULT 1");
+addColumn("salons", "missed_call_template", "missed_call_template TEXT DEFAULT ''");
+addColumn("salons", "missed_call_dedupe", "missed_call_dedupe INTEGER NOT NULL DEFAULT 1");
+addColumn("salons", "quiet_start_min", "quiet_start_min INTEGER NOT NULL DEFAULT 1260");
+addColumn("salons", "quiet_end_min", "quiet_end_min INTEGER NOT NULL DEFAULT 480");
+addColumn("salons", "open_min", "open_min INTEGER NOT NULL DEFAULT 540");
+addColumn("salons", "close_min", "close_min INTEGER NOT NULL DEFAULT 1140");
+addColumn("salons", "salon_phone", "salon_phone TEXT DEFAULT ''");
+addColumn("messages", "phone", "phone TEXT DEFAULT ''");
+addColumn("messages", "direction", "direction TEXT NOT NULL DEFAULT 'out'");
+addColumn("messages", "read_at", "read_at INTEGER");
+addColumn("messages", "simulated", "simulated INTEGER NOT NULL DEFAULT 0");
+db.exec(`CREATE TABLE IF NOT EXISTS sms_optouts(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL,
+  phone TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(salon_id, phone));
+CREATE TABLE IF NOT EXISTS missed_calls(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL, phone TEXT NOT NULL,
+  customer_id TEXT DEFAULT '', status TEXT NOT NULL, simulated INTEGER NOT NULL DEFAULT 0,
+  message_id TEXT DEFAULT '', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS waitlist(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL, customer_id TEXT DEFAULT '',
+  name TEXT NOT NULL, phone TEXT NOT NULL, service_id TEXT DEFAULT '', tech_id TEXT DEFAULT '',
+  date_str TEXT DEFAULT '', window_start_min INTEGER, window_end_min INTEGER,
+  status TEXT NOT NULL DEFAULT 'waiting', source TEXT NOT NULL DEFAULT 'internal',
+  sms_opt_in INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS waitlist_offers(id TEXT PRIMARY KEY, salon_id TEXT NOT NULL, waitlist_id TEXT NOT NULL,
+  appointment_id TEXT DEFAULT '', tech_id TEXT DEFAULT '', service_id TEXT DEFAULT '',
+  starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL, token_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'offered', expires_at INTEGER NOT NULL,
+  accepted_appointment_id TEXT DEFAULT '', accepted_at INTEGER, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(salon_id, phone, created_at);
+CREATE INDEX IF NOT EXISTS idx_waitlist_status ON waitlist(salon_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_missed_phone ON missed_calls(salon_id, phone, created_at);`);
+
+const DEFAULT_MISSED_TEMPLATE = "Hi, thanks for calling {salon}! Sorry we missed your call — we're with clients right now. Book online in under a minute here: {booking_link} Reply STOP to opt out.";
+function requestBase(req) {
+  if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/$/, "");
+  const proto = req.headers["x-forwarded-proto"] || (process.env.VERCEL ? "https" : "http");
+  const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost";
+  return `${proto}://${host}`;
+}
+const bookingLink = (salon, base) => (base || "") + "/book/" + (salon.slug || "");
+function customerByPhone(salonId, phoneNorm) {
+  if (!phoneNorm) return null;
+  return db.prepare("SELECT * FROM customers WHERE salon_id=?").all(salonId)
+    .find(c => normPhone(c.phone) === phoneNorm) || null;
+}
+const isOptedOut = (salonId, phoneNorm) =>
+  !!db.prepare("SELECT id FROM sms_optouts WHERE salon_id=? AND phone=?").get(salonId, phoneNorm);
+function setOptOut(salonId, phoneNorm) {
+  db.prepare("INSERT OR IGNORE INTO sms_optouts(id,salon_id,phone,created_at) VALUES(?,?,?,?)")
+    .run(id("opt_"), salonId, phoneNorm, now());
+  for (const c of db.prepare("SELECT id,phone FROM customers WHERE salon_id=?").all(salonId))
+    if (normPhone(c.phone) === phoneNorm) db.prepare("UPDATE customers SET sms_opt_in=0 WHERE id=?").run(c.id);
+}
+function clearOptOut(salonId, phoneNorm) {
+  db.prepare("DELETE FROM sms_optouts WHERE salon_id=? AND phone=?").run(salonId, phoneNorm);
+  for (const c of db.prepare("SELECT id,phone FROM customers WHERE salon_id=?").all(salonId))
+    if (normPhone(c.phone) === phoneNorm) db.prepare("UPDATE customers SET sms_opt_in=1 WHERE id=?").run(c.id);
+}
+function salonMinutes(tz, ms = Date.now()) {
+  const o = zonedParts(tz, ms); return o.hour * 60 + o.minute;
+}
+function inQuietHours(salon, ms = Date.now()) {
+  const start = salon.quiet_start_min ?? 1260, end = salon.quiet_end_min ?? 480;
+  if (start === end) return false;
+  const m = salonMinutes(salon.timezone, ms);
+  return start < end ? (m >= start && m < end) : (m >= start || m < end);
+}
+function salonOpenNow(salon, ms = Date.now()) {
+  const open = salon.open_min ?? 540, close = salon.close_min ?? 1140;
+  if (close <= open) return true;
+  const m = salonMinutes(salon.timezone, ms);
+  return m >= open && m < close;
+}
+function systemAudit(salonId, action, detail) {
+  try { db.prepare("INSERT INTO audit_log(id,salon_id,user_id,actor_name,action,detail,created_at) VALUES(?,?,'','Hệ thống',?,?,?)")
+    .run(id("aud_"), salonId, action, String(detail || ""), now()); } catch (e) { console.error("audit", e); }
+}
+// Gọi nhỡ -> nhắn lại trong 60 giây (gửi ngay nếu đã cấu hình Twilio, chưa cấu hình thì xếp hàng đợi).
+async function handleMissedCall(salon, rawPhone, opts = {}) {
+  const phone = normPhone(rawPhone);
+  const simulated = !!opts.simulated;
+  const record = (status, messageId = "", customerId = "") => {
+    const mid = id("mc_");
+    db.prepare("INSERT INTO missed_calls(id,salon_id,phone,customer_id,status,simulated,message_id,created_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(mid, salon.id, phone, customerId, status, simulated ? 1 : 0, messageId, Date.now());
+    return { id: mid, status, simulated, phone };
+  };
+  if (phone.length < 10) return { status: "invalid_phone", simulated, phone };
+  if (!salon.missed_call_enabled) return record("skipped_disabled");
+  const customer = customerByPhone(salon.id, phone);
+  if (isOptedOut(salon.id, phone)) {
+    systemAudit(salon.id, "Gọi nhỡ không nhắn lại", `số …${phone.slice(-4)} đã nhắn STOP`);
+    return record("skipped_optout", "", customer?.id || "");
+  }
+  if (!simulated && inQuietHours(salon)) return record("skipped_quiet", "", customer?.id || "");
+  if (salon.missed_call_dedupe) {
+    const recent = db.prepare(`SELECT id FROM missed_calls WHERE salon_id=? AND phone=?
+      AND status IN ('texted','queued','simulated') AND created_at>?`).get(salon.id, phone, Date.now() - 4 * 3600000);
+    if (recent) return record("skipped_dedupe", "", customer?.id || "");
+  }
+  const template = (salon.missed_call_template || "").trim() || DEFAULT_MISSED_TEMPLATE;
+  const body = template
+    .replaceAll("{salon}", salon.name.replace(" (demo)", ""))
+    .replaceAll("{booking_link}", bookingLink(salon, opts.base))
+    .replaceAll("{name}", customer ? customer.name.split(" ")[0] : "there");
+  const msgId = id("msg_");
+  db.prepare(`INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at,phone,direction,simulated)
+    VALUES(?,?,?,?,'missed_call',?,'queued',?,?,'out',?)`)
+    .run(msgId, salon.id, customer?.id || "", customer?.name || ("+" + phone), body, now(), phone, simulated ? 1 : 0);
+  let status = simulated ? "simulated" : "queued";
+  if (!simulated && twilioConfig(salon.id)) {
+    try {
+      const r = await sendSms(salon.id, phone, body);
+      db.prepare("UPDATE messages SET status='sent',sent_at=?,provider_sid=? WHERE id=?").run(now(), r.sid, msgId);
+      status = "texted";
+    } catch (e) {
+      db.prepare("UPDATE messages SET status='failed',send_error=? WHERE id=?").run(String(e.message || e).slice(0, 300), msgId);
+      status = "failed";
+    }
+  }
+  const out = record(status, msgId, customer?.id || "");
+  systemAudit(salon.id, simulated ? "Mô phỏng gọi nhỡ" : "Gọi nhỡ nhắn lại",
+    `số …${phone.slice(-4)} · ${status === "simulated" ? "mô phỏng, chưa gửi thật" : status === "texted" ? "đã gửi SMS" : status === "queued" ? "đã xếp hàng đợi SMS" : status}`);
+  return { ...out, message_id: msgId, body,
+    note: simulated ? "Mô phỏng: tin đã vào hộp thư, chưa gửi SMS thật."
+      : status === "texted" ? "Đã gửi SMS nhắn lại qua Twilio."
+      : status === "queued" ? "Chưa cấu hình Twilio — tin nhắn lại nằm hàng đợi, chưa gửi thật." : "" };
+}
+function recordInbound(salon, rawPhone, body, providerSid = "") {
+  const phone = normPhone(rawPhone);
+  const customer = customerByPhone(salon.id, phone);
+  const msgId = id("msg_");
+  db.prepare(`INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at,phone,direction,provider_sid)
+    VALUES(?,?,?,?,'inbound',?,'received',?,?,'in',?)`)
+    .run(msgId, salon.id, customer?.id || "", customer?.name || ("+" + phone), String(body || ""), now(), phone, providerSid || "");
+  return { id: msgId, phone, customer };
+}
+// Xác thực chữ ký Twilio khi tiệm đã cấu hình token. Chưa cấu hình thì không kiểm được (demo/test).
+function twilioSignatureValid(req, salon, params) {
+  const cfg = twilioConfig(salon.id);
+  if (!cfg) return true;
+  const sig = req.headers["x-twilio-signature"] || "";
+  if (!sig) return false;
+  const url = requestBase(req) + new URL(req.url, "http://x").pathname;
+  let data = url;
+  for (const k of Object.keys(params).sort()) data += k + params[k];
+  const expected = crypto.createHmac("sha1", cfg.token).update(data).digest("base64");
+  const a = Buffer.from(sig), b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const webhookHits = new Map();
+function webhookRateLimited(req, slug) {
+  const key = (req.socket.remoteAddress || "?") + "|" + slug;
+  const nowMs = Date.now();
+  const arr = (webhookHits.get(key) || []).filter(t => nowMs - t < 60000);
+  arr.push(nowMs); webhookHits.set(key, arr);
+  return arr.length > 60;
+}
+function readForm(req) {
+  return new Promise((resolve) => { let d = "";
+    req.on("data", c => { d += c; if (d.length > 65536) req.destroy(); });
+    req.on("end", () => resolve(Object.fromEntries(new URLSearchParams(d)))); });
+}
+function twiml(res, inner = "") {
+  res.writeHead(200, { "Content-Type": "text/xml; charset=utf-8" });
+  return res.end(`<?xml version="1.0" encoding="UTF-8"?><Response>${inner}</Response>`);
+}
+const xmlEsc = (x) => String(x ?? "").replace(/[<>&"']/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]));
+
+// Danh sách chờ: chỗ bị hủy/no-show -> mời khách chờ phù hợp, link xác nhận hạn 30 phút.
+async function offerWaitlistForSlot(salon, freed, base) {
+  if (!freed || !freed.starts_at || !freed.tech_id) return null;
+  if (freed.starts_at < Date.now() + 10 * 60000) return null; // chỗ sắp tới quá gần, không kịp mời
+  const active = db.prepare("SELECT * FROM waitlist_offers WHERE salon_id=? AND appointment_id=? AND status='offered'")
+    .get(salon.id, freed.id);
+  if (active) return active;
+  const dateStr = salonDateStr(salon.timezone, freed.starts_at);
+  const slotMin = salonMinutes(salon.timezone, freed.starts_at);
+  const candidates = db.prepare("SELECT * FROM waitlist WHERE salon_id=? AND status='waiting' ORDER BY created_at ASC")
+    .all(salon.id).filter(w =>
+      w.sms_opt_in && normPhone(w.phone).length >= 10 && !isOptedOut(salon.id, normPhone(w.phone)) &&
+      (!w.service_id || w.service_id === freed.service_id) &&
+      (!w.tech_id || w.tech_id === freed.tech_id) &&
+      (!w.date_str || w.date_str === dateStr) &&
+      (w.window_start_min == null || slotMin >= w.window_start_min) &&
+      (w.window_end_min == null || slotMin <= w.window_end_min) &&
+      !db.prepare("SELECT id FROM waitlist_offers WHERE waitlist_id=? AND appointment_id=?").get(w.id, freed.id));
+  const w = candidates[0];
+  if (!w) return null;
+  const token = crypto.randomBytes(24).toString("hex");
+  const offerId = id("wof_");
+  const endsAt = freed.ends_at || freed.starts_at + 60 * 60000;
+  db.prepare(`INSERT INTO waitlist_offers(id,salon_id,waitlist_id,appointment_id,tech_id,service_id,starts_at,ends_at,token_hash,status,expires_at,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,'offered',?,?)`)
+    .run(offerId, salon.id, w.id, freed.id, freed.tech_id, freed.service_id, freed.starts_at, endsAt,
+      sha256(token), Date.now() + 30 * 60000, Date.now());
+  db.prepare("UPDATE waitlist SET status='offered' WHERE id=?").run(w.id);
+  const svc = db.prepare("SELECT name FROM services WHERE id=?").get(freed.service_id);
+  const tech = db.prepare("SELECT name FROM techs WHERE id=?").get(freed.tech_id);
+  const link = (base || "") + "/waitlist/" + token;
+  const body = `Hi ${w.name.split(" ")[0]}, good news from ${salon.name.replace(" (demo)", "")}! A spot just opened: ` +
+    `${svc?.name || "appointment"}${tech ? " with " + tech.name : ""} on ${fmtWhen(freed.starts_at, salon.timezone)}. ` +
+    `Tap to claim it within 30 minutes: ${link} Reply STOP to opt out.`;
+  const msgId = id("msg_");
+  db.prepare(`INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at,phone,direction)
+    VALUES(?,?,?,?,'waitlist_offer',?,'queued',?,?,'out')`)
+    .run(msgId, salon.id, w.customer_id || "", w.name, body, now(), normPhone(w.phone));
+  let sent = false;
+  if (twilioConfig(salon.id)) {
+    try {
+      const r = await sendSms(salon.id, w.phone, body);
+      db.prepare("UPDATE messages SET status='sent',sent_at=?,provider_sid=? WHERE id=?").run(now(), r.sid, msgId);
+      sent = true;
+    } catch (e) {
+      db.prepare("UPDATE messages SET status='failed',send_error=? WHERE id=?").run(String(e.message || e).slice(0, 300), msgId);
+    }
+  }
+  systemAudit(salon.id, "Mời khách danh sách chờ",
+    `${w.name} · ${svc?.name || ""} · ${fmtWhen(freed.starts_at, salon.timezone)} · ${sent ? "đã gửi SMS" : "tin nằm hàng đợi"}`);
+  return { id: offerId, waitlist_id: w.id, name: w.name, expires_at: Date.now() + 30 * 60000, sent, confirm_link: link };
+}
+async function expireWaitlistOffers(nowMs = Date.now(), base = "") {
+  const rows = db.prepare("SELECT * FROM waitlist_offers WHERE status='offered' AND expires_at<?").all(nowMs);
+  let expired = 0;
+  for (const o of rows) {
+    db.prepare("UPDATE waitlist_offers SET status='expired' WHERE id=?").run(o.id);
+    db.prepare("UPDATE waitlist SET status='waiting' WHERE id=? AND status='offered'").run(o.waitlist_id);
+    expired++;
+    const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(o.salon_id);
+    const freed = db.prepare("SELECT * FROM appointments WHERE id=?").get(o.appointment_id);
+    if (salon && freed) await offerWaitlistForSlot(salon, freed, base); // mời người tiếp theo
+  }
+  return expired;
+}
+function v11Metrics(salonId) {
+  const since = (days) => Date.now() - days * 86400000;
+  const missed = (days, simulated) => db.prepare(`SELECT COUNT(*) c FROM missed_calls WHERE salon_id=?
+    AND status IN ('texted','queued','simulated') AND simulated=? AND created_at>=?`).get(salonId, simulated, since(days)).c;
+  const filled = (days) => db.prepare(`SELECT COUNT(*) c FROM waitlist_offers WHERE salon_id=?
+    AND status='accepted' AND accepted_at>=?`).get(salonId, since(days)).c;
+  const unread = db.prepare(`SELECT COUNT(*) c, MIN(created_at) oldest FROM messages WHERE salon_id=?
+    AND direction='in' AND read_at IS NULL`).get(salonId);
+  return {
+    missed_call_rescued_7d: missed(7, 0), missed_call_rescued_30d: missed(30, 0),
+    missed_call_simulated_7d: missed(7, 1),
+    unread_messages: unread.c,
+    oldest_unread_mins: unread.oldest ? Math.max(0, Math.round((Date.now() - Date.parse(unread.oldest)) / 60000)) : 0,
+    waitlist_waiting: db.prepare("SELECT COUNT(*) c FROM waitlist WHERE salon_id=? AND status IN ('waiting','offered')").get(salonId).c,
+    waitlist_filled_7d: filled(7), waitlist_filled_30d: filled(30),
+  };
 }
 
 // Màn hình "Tiền bị rò": ước tính từ dữ liệu thật của tiệm, giả định ghi rõ, không hứa doanh số.
@@ -589,6 +853,7 @@ function leakAudit(salonId) {
     lapsed_count: lapsed.length, lapsed_optin_count: lapsedOptIn.length,
     unconfirmed, noshow_30d: noshow30, queued_messages: queued, sms_configured: smsConfigured,
     google_review_url_set: !!(salon.google_review_url || "").trim(),
+    v11: v11Metrics(salonId),
     items,
     total_realistic_month_usd: items.reduce((a, x) => a + (x.key === "empty_chairs" ? x.realistic_usd * 4 : x.realistic_usd), 0),
     note: "Ước tính từ dữ liệu của chính tiệm với giả định ghi ở từng dòng. Đây không phải cam kết doanh số; pilot 14–30 ngày sẽ đo số thật trước/sau." };
@@ -621,7 +886,11 @@ function pilotCompare(salonId, days) {
       low_hour_bills: lowHourBills, returning_customers: returning,
       noshow: cnt("noshow"), noshow_rate_pct: finished ? Math.round(cnt("noshow") / finished * 1000) / 10 : 0,
       online_bookings: db.prepare(`SELECT COUNT(*) c FROM appointments WHERE salon_id=?
-        AND source='online' AND starts_at>=? AND starts_at<?`).get(salonId, from, to).c };
+        AND source='online' AND starts_at>=? AND starts_at<?`).get(salonId, from, to).c,
+      missed_call_rescued: db.prepare(`SELECT COUNT(*) c FROM missed_calls WHERE salon_id=?
+        AND status IN ('texted','queued') AND simulated=0 AND created_at>=? AND created_at<?`).get(salonId, from, to).c,
+      waitlist_filled: db.prepare(`SELECT COUNT(*) c FROM waitlist_offers WHERE salon_id=?
+        AND status='accepted' AND accepted_at>=? AND accepted_at<?`).get(salonId, from, to).c };
   };
   const before = period(start - span, start);
   const after = period(start, Math.min(Date.now(), start + span));
@@ -665,7 +934,8 @@ function salonState(salonId, role) {
   const liveTickets = tickets.filter(k => !k.voided_at);
   const salonRow = db.prepare("SELECT timezone FROM salons WHERE id=?").get(salonId);
   const todayTickets = liveTickets.filter(k => salonDateStr(salonRow?.timezone, Date.parse(k.created_at)) === todayStr);
-  const messages = q("SELECT * FROM messages WHERE salon_id=? ORDER BY created_at DESC LIMIT 50");
+  const messages = role === "tech" ? [] : q("SELECT * FROM messages WHERE salon_id=? ORDER BY created_at DESC LIMIT 50");
+  if (role === "tech") for (const c of customers) c.phone = ""; // thợ không xem số điện thoại khách
   const payroll = techs.map(t => {
     const mine = liveTickets.filter(k => k.tech_id === t.id);
     const sales = mine.reduce((a, k) => a + k.amount, 0);
@@ -738,6 +1008,13 @@ function salonState(salonId, role) {
     text: "Chưa có link review Google — tin xin review chưa kèm link để khách bấm" });
   if (!salonFull?.setup_done) alerts.push({ level:"green", tab:"setup",
     text: "Hoàn tất cài đặt 15 phút để tiệm sẵn sàng nhận khách online" });
+  const v11 = v11Metrics(salonId);
+  if (v11.unread_messages) alerts.push({ level: v11.oldest_unread_mins >= 60 ? "red" : "gold", tab:"inbox",
+    text: v11.unread_messages + " tin khách chưa đọc" + (v11.oldest_unread_mins >= 60 ? " · tin cũ nhất chờ " + v11.oldest_unread_mins + " phút" : "") });
+  if (v11.waitlist_waiting) alerts.push({ level:"green", tab:"waitlist",
+    text: v11.waitlist_waiting + " khách đang trong danh sách chờ — có chỗ hủy là hệ thống tự mời" });
+  if (v11.missed_call_rescued_7d) alerts.push({ level:"green", tab:"inbox",
+    text: "Đã cứu " + v11.missed_call_rescued_7d + " cuộc gọi nhỡ trong 7 ngày qua" });
   if (freeTechs.length && !queue.length) alerts.push({ level:"green", tab:"queue",
     text: freeTechs.length + " thợ đang rảnh, chưa có khách chờ — ghế trống giờ thấp điểm" });
   state.owner_home = {
@@ -750,7 +1027,7 @@ function salonState(salonId, role) {
     lapsed: state.dashboard.lapsed, queued_messages: queuedMsgs, online_today: onlineToday,
     free_techs: freeTechs, rebook_due: rebookDue, alerts,
     popular_service_ids: popularServiceIds,
-    payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets),
+    payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets), v11,
     sample_note: liveTickets.length < 10 ? "Dữ liệu còn ít ("+liveTickets.length+" bill) — số so sánh chỉ để tham khảo." : "",
   };
   if (role === "tech") { delete state.owner_home; } else state.payroll = payroll; // thợ không xem lương người khác
@@ -778,6 +1055,43 @@ function loginBlocked(key) {
 function loginFailed(key) {
   const arr = loginFails.get(key) || []; arr.push(Date.now()); loginFails.set(key, arr);
 }
+function waitlistConfirmPage(token) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Claim your spot</title>
+<style>body{margin:0;font-family:system-ui,sans-serif;background:#16101a;color:#f7eef5}
+main{max-width:520px;margin:auto;padding:26px 16px}.card{background:#241627;border:1px solid #4a2c4d;border-radius:16px;padding:20px}
+.btn{width:100%;background:#ff7eb6;color:#2a0f20;border:0;border-radius:13px;padding:16px;font-size:17px;font-weight:800;cursor:pointer;margin-top:10px}
+.btn.ghost{background:#2e1b31;color:#f7eef5;border:1px solid #4a2c4d}.note{color:#c9aec4;line-height:1.6}.err{color:#ff8a8a;font-weight:700}</style></head>
+<body><main><div class="card" id="box"><p class="note">Loading your spot…</p></div></main>
+<script>
+const token=${JSON.stringify(token)};
+const box=document.getElementById("box");
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function load(){
+ try{
+  const r=await fetch("/api/public/waitlist-offer/"+token);const d=await r.json();
+  if(!r.ok)throw new Error(d.error||"This link is not valid anymore.");
+  if(d.status==="accepted"){box.innerHTML="<h1>You're booked!</h1><p><b>"+esc(d.service_name)+"</b>"+(d.tech_name?" with <b>"+esc(d.tech_name)+"</b>":"")+"<br>"+esc(d.when_text)+" at "+esc(d.salon_name)+"</p><p class='note'>Please arrive 5 minutes early.</p>";return}
+  if(d.status!=="offered"||d.expires_at<Date.now()){box.innerHTML="<h1>Spot no longer held</h1><p class='note'>The 30 minutes passed, so this spot went to the next guest. You are still on the waitlist and we will text you when another spot opens.</p>";return}
+  box.innerHTML="<h1>A spot opened for you!</h1><p><b>"+esc(d.service_name)+"</b>"+(d.tech_name?" with <b>"+esc(d.tech_name)+"</b>":"")+"<br>"+esc(d.when_text)+" at "+esc(d.salon_name)+"</p>"+
+   "<p class='note'>Tap below within 30 minutes to claim it. First to confirm gets the spot.</p>"+
+   "<button class='btn' onclick='confirmSpot()'>Yes, book me in</button>"+
+   "<button class='btn ghost' onclick='declineSpot()'>No thanks, keep me waiting</button><p class='err' id='err'></p>";
+ }catch(e){box.innerHTML="<p class='err'>"+esc(e.message)+"</p>"}
+}
+async function confirmSpot(){
+ const r=await fetch("/api/public/waitlist-offer/"+token+"/confirm",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok){document.getElementById("err").textContent=d.error||"Could not book this spot.";return}
+ load();
+}
+async function declineSpot(){
+ await fetch("/api/public/waitlist-offer/"+token+"/decline",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+ box.innerHTML="<h1>No problem</h1><p class='note'>You are still on the waitlist. We will text you when another spot opens.</p>";
+}
+load();
+</script></body></html>`;
+}
 const handler = async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
@@ -786,13 +1100,78 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "1.0.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "1.1.0" });
     // --- v0.9: trang đặt lịch online công khai (tiếng Anh cho khách cuối) ---
     if (/^\/(api\/)?book\/[^/]+$/.test(p)) {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "book.html")));
     }
-    const pub = p.match(/^\/api\/public\/([^/]+)(\/availability|\/book)?$/);
+    // --- v1.1: khách xác nhận chỗ từ danh sách chờ (link trong SMS, hạn 30 phút) ---
+    const wlPage = p.match(/^\/(?:api\/)?waitlist\/([a-f0-9]{32,})$/);
+    if (wlPage && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
+      return res.end(waitlistConfirmPage(wlPage[1]));
+    }
+    const wlApi = p.match(/^\/api\/public\/waitlist-offer\/([a-f0-9]{32,})(\/confirm|\/decline)?$/);
+    if (wlApi) {
+      const offer = db.prepare("SELECT * FROM waitlist_offers WHERE token_hash=?").get(sha256(wlApi[1]));
+      if (!offer) return json(res, 404, { error: "This link is not valid anymore. Please call the salon." });
+      const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(offer.salon_id);
+      const svc = db.prepare("SELECT name,price FROM services WHERE id=?").get(offer.service_id);
+      const tech = db.prepare("SELECT name FROM techs WHERE id=?").get(offer.tech_id);
+      const info = { salon_name: salon.name.replace(" (demo)", ""), service_name: svc?.name || "Appointment",
+        tech_name: tech?.name || "", when_text: fmtWhen(offer.starts_at, salon.timezone),
+        expires_at: offer.expires_at, status: offer.status };
+      if (!wlApi[2] && req.method === "GET") return json(res, 200, info);
+      if (wlApi[2] === "/decline" && req.method === "POST") {
+        if (offer.status === "offered") {
+          db.prepare("UPDATE waitlist_offers SET status='declined' WHERE id=?").run(offer.id);
+          db.prepare("UPDATE waitlist SET status='waiting' WHERE id=? AND status='offered'").run(offer.waitlist_id);
+          const freed = db.prepare("SELECT * FROM appointments WHERE id=?").get(offer.appointment_id);
+          if (freed) await offerWaitlistForSlot(salon, freed, requestBase(req));
+        }
+        return json(res, 200, { ok: true, status: "declined" });
+      }
+      if (wlApi[2] === "/confirm" && req.method === "POST") {
+        if (offer.status === "accepted") return json(res, 200, { ok: true, already: true, ...info });
+        if (offer.status !== "offered" || offer.expires_at < Date.now()) {
+          if (offer.status === "offered") await expireWaitlistOffers(Date.now(), requestBase(req));
+          return json(res, 410, { error: "This spot was offered to the next guest because the 30 minutes passed. You are still on the waitlist." });
+        }
+        const w = db.prepare("SELECT * FROM waitlist WHERE id=?").get(offer.waitlist_id);
+        let aid;
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const clash = db.prepare(`SELECT id FROM appointments WHERE salon_id=? AND tech_id=?
+            AND status IN ('booked','confirmed') AND starts_at IS NOT NULL AND starts_at<? AND ends_at>?`)
+            .get(salon.id, offer.tech_id, offer.ends_at, offer.starts_at);
+          if (clash) { db.exec("ROLLBACK"); return json(res, 409, { error: "That spot was just taken. You are still on the waitlist for the next opening." }); }
+          let customerId = w.customer_id || "";
+          if (!customerId) {
+            const existing = customerByPhone(salon.id, normPhone(w.phone));
+            if (existing) customerId = existing.id;
+            else {
+              customerId = id("cus_");
+              db.prepare(`INSERT INTO customers(id,salon_id,name,phone,pref_tech_id,last_visit_days,visits,spent,sms_opt_in,note)
+                VALUES(?,?,?,?,?,0,0,0,?,?)`).run(customerId, salon.id, w.name, w.phone, offer.tech_id, w.sms_opt_in ? 1 : 0, "Từ danh sách chờ");
+            }
+          }
+          aid = id("appt_");
+          db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at,source)
+            VALUES(?,?,?,'',?,?,?,?,?,'confirmed',0,?,'waitlist')`)
+            .run(aid, salon.id, customerId, offer.service_id, offer.tech_id, info.when_text, offer.starts_at, offer.ends_at, now());
+          db.prepare("UPDATE waitlist_offers SET status='accepted',accepted_appointment_id=?,accepted_at=? WHERE id=?")
+            .run(aid, Date.now(), offer.id);
+          db.prepare("UPDATE waitlist SET status='booked' WHERE id=?").run(w.id);
+          db.exec("COMMIT");
+        } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+        systemAudit(salon.id, "Khách chờ nhận chỗ hủy", `${w.name} · ${info.service_name} · ${info.when_text}`);
+        runReminders();
+        return json(res, 201, { ok: true, ...info, status: "accepted" });
+      }
+      return json(res, 404, { error: "Not found." });
+    }
+    const pub = p.match(/^\/api\/public\/([^/]+)(\/availability|\/book|\/waitlist)?$/);
     if (pub) {
       const salon = db.prepare("SELECT * FROM salons WHERE slug=?").get(decodeURIComponent(pub[1]));
       if (!salon) return json(res, 404, { error: "Salon not found." });
@@ -879,32 +1258,96 @@ const handler = async (req, res) => {
         runReminders(); // xếp tin xác nhận nếu khách opt-in
         return json(res, 201, result);
       }
+      if (pub[2] === "/waitlist" && req.method === "POST") {
+        const b = await readBody(req);
+        const name = String(b.name || "").trim();
+        const phoneNorm = normPhone(b.phone);
+        const rlKey = "waitlist|" + (req.socket.remoteAddress || "?") + "|" + phoneNorm;
+        if (loginBlocked(rlKey)) return json(res, 429, { error: "Too many attempts. Please wait a few minutes or call the salon." });
+        const fail = (code, msg) => { loginFailed(rlKey); return json(res, code, { error: msg }); };
+        if (!name) return fail(400, "Please enter your name.");
+        if (phoneNorm.length < 10) return fail(400, "Please enter a valid mobile phone so we can text you.");
+        if (!b.sms_opt_in) return fail(400, "Please tick the text box so we can text you when a spot opens.");
+        const service = b.service_id ? db.prepare("SELECT * FROM services WHERE id=? AND salon_id=?").get(b.service_id, salon.id) : null;
+        if (b.service_id && !service) return fail(404, "Service not found.");
+        const techRow = b.tech_id ? db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.tech_id, salon.id) : null;
+        if (b.tech_id && !techRow) return fail(404, "Technician not found.");
+        const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(b.date || "") ? b.date : "";
+        const existing = customerByPhone(salon.id, phoneNorm);
+        const wid = id("wl_");
+        db.prepare(`INSERT INTO waitlist(id,salon_id,customer_id,name,phone,service_id,tech_id,date_str,window_start_min,window_end_min,status,source,sms_opt_in,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,'waiting','online',1,?)`)
+          .run(wid, salon.id, existing?.id || "", name, String(b.phone).trim(), b.service_id || "", b.tech_id || "",
+            dateStr, Number.isFinite(+b.window_start_min) && b.window_start_min !== undefined && b.window_start_min !== "" ? +b.window_start_min : null,
+            Number.isFinite(+b.window_end_min) && b.window_end_min !== undefined && b.window_end_min !== "" ? +b.window_end_min : null, Date.now());
+        systemAudit(salon.id, "Khách tự vào danh sách chờ", `${name} · ${service?.name || "dịch vụ bất kỳ"}${dateStr ? " · " + dateStr : ""}`);
+        return json(res, 201, { ok: true, message: "You're on the waitlist! We'll text you if a spot opens." });
+      }
       return json(res, 404, { error: "Not found." });
     }
 
-    // Webhook Twilio: khách nhắn STOP/START. Trả TwiML rỗng.
+    // Webhook Twilio SMS: tin đến vào hộp thư 2 chiều + STOP/START/HELP/C/R.
     const wh = p.match(/^\/api\/webhooks\/twilio\/([^/]+)$/);
     if (wh && req.method === "POST") {
       const salon = db.prepare("SELECT * FROM salons WHERE slug=?").get(decodeURIComponent(wh[1]));
-      const raw = await new Promise((resolve) => { let d = "";
-        req.on("data", c => { d += c; if (d.length > 65536) req.destroy(); });
-        req.on("end", () => resolve(d)); });
-      if (salon) {
-        const form = new URLSearchParams(raw);
-        const word = String(form.get("Body") || "").trim().toUpperCase();
-        const from = normPhone(form.get("From") || "");
-        if (from && ["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"].includes(word)) {
-          for (const c of db.prepare("SELECT id,phone FROM customers WHERE salon_id=?").all(salon.id))
-            if (normPhone(c.phone) === from)
-              db.prepare("UPDATE customers SET sms_opt_in=0 WHERE id=?").run(c.id);
-        } else if (from && ["START", "UNSTOP", "YES"].includes(word)) {
-          for (const c of db.prepare("SELECT id,phone FROM customers WHERE salon_id=?").all(salon.id))
-            if (normPhone(c.phone) === from)
-              db.prepare("UPDATE customers SET sms_opt_in=1 WHERE id=?").run(c.id);
+      const form = await readForm(req);
+      if (!salon) return twiml(res);
+      if (webhookRateLimited(req, wh[1])) { res.writeHead(429); return res.end("Too many requests"); }
+      if (!twilioSignatureValid(req, salon, form)) { res.writeHead(403); return res.end("Invalid signature"); }
+      const word = String(form.Body || "").trim().toUpperCase();
+      const from = normPhone(form.From || "");
+      if (from) {
+        recordInbound(salon, from, form.Body || "", form.MessageSid || "");
+        if (["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"].includes(word)) {
+          setOptOut(salon.id, from);
+          systemAudit(salon.id, "Khách nhắn STOP", `số …${from.slice(-4)} đã tắt nhận tin`);
+        } else if (["START", "UNSTOP", "YES"].includes(word)) {
+          clearOptOut(salon.id, from);
+          systemAudit(salon.id, "Khách nhắn START", `số …${from.slice(-4)} bật lại nhận tin`);
+        } else if (word === "HELP") {
+          return twiml(res, `<Message>${xmlEsc(salon.name.replace(" (demo)", ""))}: book online at ${xmlEsc(bookingLink(salon, requestBase(req)))} or reply here and we will help. Reply STOP to opt out.</Message>`);
+        } else if (word === "C") {
+          const cust = customerByPhone(salon.id, from);
+          if (cust) {
+            const appt = db.prepare(`SELECT * FROM appointments WHERE salon_id=? AND customer_id=?
+              AND status='booked' AND starts_at>? ORDER BY starts_at ASC`).get(salon.id, cust.id, Date.now());
+            if (appt) {
+              db.prepare("UPDATE appointments SET status='confirmed' WHERE id=?").run(appt.id);
+              systemAudit(salon.id, "Khách xác nhận lịch qua SMS", `${cust.name} · ${appt.when_text}`);
+              return twiml(res, `<Message>Thanks ${xmlEsc(cust.name.split(" ")[0])}, you're confirmed for ${xmlEsc(appt.when_text)}. See you soon!</Message>`);
+            }
+          }
         }
       }
-      res.writeHead(200, { "Content-Type": "text/xml; charset=utf-8" });
-      return res.end('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
+      return twiml(res);
+    }
+    // Webhook Twilio Voice: cuộc gọi tới số Twilio của tiệm.
+    // - Trong giờ mở cửa + có số thật của tiệm: chuyển cuộc gọi, không bắt máy thì nhắn lại.
+    // - Ngoài giờ / không bắt máy / bận: tự nhắn lại kèm link đặt lịch.
+    const whv = p.match(/^\/api\/webhooks\/twilio-voice\/([^/]+)$/);
+    if (whv && req.method === "POST") {
+      const salon = db.prepare("SELECT * FROM salons WHERE slug=?").get(decodeURIComponent(whv[1]));
+      const form = await readForm(req);
+      if (!salon) return twiml(res, "<Hangup/>");
+      if (webhookRateLimited(req, "voice|" + whv[1])) { res.writeHead(429); return res.end("Too many requests"); }
+      if (!twilioSignatureValid(req, salon, form)) { res.writeHead(403); return res.end("Invalid signature"); }
+      const from = form.From || "";
+      const salonName = salon.name.replace(" (demo)", "");
+      if (form.DialCallStatus) { // kết quả chuyển cuộc gọi
+        if (form.DialCallStatus === "completed") {
+          db.prepare("INSERT INTO missed_calls(id,salon_id,phone,status,simulated,created_at) VALUES(?,?,?,'answered',0,?)")
+            .run(id("mc_"), salon.id, normPhone(from), Date.now());
+          return twiml(res, "<Hangup/>");
+        }
+        await handleMissedCall(salon, from, { base: requestBase(req) });
+        return twiml(res, `<Say voice="alice">Sorry we missed you at ${xmlEsc(salonName)}. We just sent you a text with our booking link.</Say><Hangup/>`);
+      }
+      if (!salonOpenNow(salon) || inQuietHours(salon) || !salon.salon_phone) {
+        await handleMissedCall(salon, from, { base: requestBase(req) });
+        return twiml(res, `<Say voice="alice">Thanks for calling ${xmlEsc(salonName)}. We are with clients or closed right now, so we sent you a text with our booking link.</Say><Hangup/>`);
+      }
+      const action = "/api/webhooks/twilio-voice/" + encodeURIComponent(salon.slug);
+      return twiml(res, `<Dial timeout="20" action="${xmlEsc(action)}" method="POST" callerId="${xmlEsc(form.To || "")}"><Number>${xmlEsc(salon.salon_phone)}</Number></Dial>`);
     }
     if (p === "/api/register" && req.method === "POST") {
       const b = await readBody(req);
@@ -1190,9 +1633,20 @@ const handler = async (req, res) => {
     if (m && req.method === "PATCH") {
       if (!["booked", "confirmed", "done", "noshow", "cancelled"].includes(b.status))
         return json(res, 400, { error: "Trạng thái không hợp lệ." });
+      const prev = db.prepare("SELECT * FROM appointments WHERE id=? AND salon_id=?").get(m[1], S);
       const r = db.prepare("UPDATE appointments SET status=? WHERE id=? AND salon_id=?").run(b.status, m[1], S);
-      if (r.changes) audit(user, "Đổi trạng thái lịch hẹn", b.status);
-      return r.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: "Không thấy lịch hẹn." });
+      if (!r.changes) return json(res, 404, { error: "Không thấy lịch hẹn." });
+      audit(user, "Đổi trạng thái lịch hẹn", b.status);
+      let waitlistOffer = null;
+      if (["cancelled", "noshow"].includes(b.status) && prev && ["booked", "confirmed"].includes(prev.status)) {
+        const salon = db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+        waitlistOffer = await offerWaitlistForSlot(salon, prev, requestBase(req));
+      }
+      return json(res, 200, { ok: true, waitlist_offer: waitlistOffer
+        ? { name: waitlistOffer.name, sent: !!waitlistOffer.sent,
+            message: waitlistOffer.sent ? "Đã nhắn mời khách " + waitlistOffer.name + " trong danh sách chờ nhận chỗ này (hạn 30 phút)."
+              : "Đã xếp tin mời khách " + waitlistOffer.name + " trong danh sách chờ nhận chỗ này (chưa gửi thật vì chưa cấu hình Twilio, hạn 30 phút)." }
+        : null });
     }
     if (p === "/api/queue" && req.method === "POST") {
       if (!b.customer_name || !b.service_id) return json(res, 400, { error: "Thiếu tên khách hoặc dịch vụ." });
@@ -1282,9 +1736,9 @@ const handler = async (req, res) => {
       if (!c.sms_opt_in) return json(res, 403, { error: "Khách chưa đồng ý nhận tin marketing — hệ thống chặn gửi." });
       const first = c.name.split(" ")[0];
       const mid = id("msg_");
-      db.prepare("INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at) VALUES(?,?,?,?,'winback',?,'queued',?)")
+      db.prepare("INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at,phone,direction) VALUES(?,?,?,?,'winback',?,'queued',?,?,'out')")
         .run(mid, S, c.id, c.name,
-          `Hi ${first}, it's ${user.salon_name.replace(" (demo)", "")}. It's been a while since your last visit. We have openings Mon-Thu this week and saved you $10 off a gel service in those hours. Reply STOP to opt out.`, now());
+          `Hi ${first}, it's ${user.salon_name.replace(" (demo)", "")}. It's been a while since your last visit. We have openings Mon-Thu this week and saved you $10 off a gel service in those hours. Reply STOP to opt out.`, now(), normPhone(c.phone));
       return json(res, 201, { id: mid, status: "queued" });
     }
 
@@ -1561,6 +2015,191 @@ const handler = async (req, res) => {
         .map(r => r.map(x => '"' + String(x ?? "").replace(/"/g, '""') + '"').join(",")).join("\n");
       res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=customers.csv" });
       return res.end(csv);
+    }
+
+    // --- v1.1: gọi nhỡ nhắn lại + hộp thư 2 chiều + danh sách chờ ---
+    const salonRowFull = () => db.prepare("SELECT * FROM salons WHERE id=?").get(S);
+    if (p === "/api/settings/missed-call" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được cài đặt gọi nhỡ." });
+      const salon = salonRowFull();
+      const base = requestBase(req);
+      return json(res, 200, {
+        enabled: !!salon.missed_call_enabled, dedupe: !!salon.missed_call_dedupe,
+        template: salon.missed_call_template || DEFAULT_MISSED_TEMPLATE,
+        quiet_start_min: salon.quiet_start_min ?? 1260, quiet_end_min: salon.quiet_end_min ?? 480,
+        open_min: salon.open_min ?? 540, close_min: salon.close_min ?? 1140,
+        salon_phone: salon.salon_phone || "", sms_configured: !!twilioConfig(S),
+        voice_webhook_url: base + "/api/webhooks/twilio-voice/" + salon.slug,
+        sms_webhook_url: base + "/api/webhooks/twilio/" + salon.slug,
+        booking_link: bookingLink(salon, base),
+        note: twilioConfig(S) ? "Twilio đã cấu hình: gọi nhỡ sẽ nhắn lại thật. Trỏ webhook Voice + SMS của số Twilio về 2 link dưới."
+          : "Chưa cấu hình Twilio: dùng nút mô phỏng để demo, tin vào hộp thư nhưng chưa gửi thật. Cấu hình Twilio ở tab Cài đặt 15 phút.",
+      });
+    }
+    if (p === "/api/settings/missed-call" && req.method === "PATCH") {
+      if (user.role !== "owner") return json(res, 403, { error: "Chỉ chủ tiệm đổi được cài đặt gọi nhỡ." });
+      const cur = salonRowFull();
+      const mins = (v, fallback) => Number.isFinite(+v) && v !== undefined ? Math.min(1439, Math.max(0, Math.round(+v))) : fallback;
+      const template = b.template !== undefined ? String(b.template).trim().slice(0, 480) : cur.missed_call_template;
+      if (b.template !== undefined && template && !template.includes("{booking_link}"))
+        return json(res, 400, { error: "Mẫu tin cần có {booking_link} để khách bấm đặt lịch." });
+      db.prepare(`UPDATE salons SET missed_call_enabled=?,missed_call_dedupe=?,missed_call_template=?,
+        quiet_start_min=?,quiet_end_min=?,open_min=?,close_min=?,salon_phone=? WHERE id=?`).run(
+        b.enabled !== undefined ? (b.enabled ? 1 : 0) : cur.missed_call_enabled,
+        b.dedupe !== undefined ? (b.dedupe ? 1 : 0) : cur.missed_call_dedupe,
+        template,
+        mins(b.quiet_start_min, cur.quiet_start_min ?? 1260), mins(b.quiet_end_min, cur.quiet_end_min ?? 480),
+        mins(b.open_min, cur.open_min ?? 540), mins(b.close_min, cur.close_min ?? 1140),
+        b.salon_phone !== undefined ? String(b.salon_phone).trim() : (cur.salon_phone || ""), S);
+      audit(user, "Đổi cài đặt gọi nhỡ nhắn lại", b.enabled === false ? "tắt" : "bật");
+      return json(res, 200, { ok: true });
+    }
+    if (p === "/api/missed-call/simulate" && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không mô phỏng gọi nhỡ được." });
+      const phone = normPhone(b.phone || "");
+      if (phone.length < 10) return json(res, 400, { error: "Nhập số điện thoại của khách gọi nhỡ (10 số) để mô phỏng." });
+      const r = await handleMissedCall(salonRowFull(), phone, { simulated: true, base: requestBase(req) });
+      return json(res, 201, { ok: true, ...r,
+        message: r.status === "simulated" ? "Mô phỏng xong: tin nhắn lại đã vào hộp thư (chưa gửi SMS thật)."
+          : r.status === "skipped_dedupe" ? "Số này vừa được nhắn lại trong 4 giờ qua nên hệ thống chống nhắn trùng. Tắt chống trùng trong cài đặt nếu muốn thử lại."
+          : r.status === "skipped_optout" ? "Số này đã nhắn STOP nên hệ thống không nhắn lại."
+          : r.status === "skipped_disabled" ? "Tính năng gọi nhỡ nhắn lại đang tắt. Bật trong cài đặt phía trên."
+          : "Mô phỏng: " + r.status });
+    }
+    if (p === "/api/inbox" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được hộp thư tin nhắn của tiệm." });
+      const q = String(url.searchParams.get("q") || "").trim().toLowerCase();
+      const rows = db.prepare(`SELECT * FROM messages WHERE salon_id=? AND phone<>''
+        ORDER BY created_at DESC LIMIT 500`).all(S);
+      const byPhone = new Map();
+      for (const msg of rows) {
+        const key = normPhone(msg.phone);
+        if (!key) continue;
+        if (!byPhone.has(key)) byPhone.set(key, { phone: key, messages: [], unread: 0 });
+        const conv = byPhone.get(key);
+        conv.messages.push(msg);
+        if (msg.direction === "in" && !msg.read_at) conv.unread++;
+      }
+      let conversations = [...byPhone.values()].map(conv => {
+        const cust = customerByPhone(S, conv.phone);
+        const last = conv.messages[0];
+        return { phone: conv.phone, name: cust?.name || last.to_name || ("+" + conv.phone),
+          customer_id: cust?.id || "", sms_opt_in: cust ? !!cust.sms_opt_in : null,
+          opted_out: isOptedOut(S, conv.phone), unread: conv.unread,
+          last_body: last.body, last_kind: last.kind, last_direction: last.direction,
+          last_at: last.created_at, simulated: !!last.simulated };
+      }).sort((a, z) => String(z.last_at).localeCompare(String(a.last_at)));
+      if (q) conversations = conversations.filter(c =>
+        c.name.toLowerCase().includes(q) || c.phone.includes(q.replace(/\D/g, "")));
+      return json(res, 200, { conversations, sms_configured: !!twilioConfig(S),
+        missed_calls: db.prepare("SELECT * FROM missed_calls WHERE salon_id=? ORDER BY created_at DESC LIMIT 20").all(S),
+        metrics: v11Metrics(S) });
+    }
+    m = p.match(/^\/api\/inbox\/(\d{7,15})(\/reply|\/read)?$/);
+    if (m) {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được hộp thư tin nhắn của tiệm." });
+      const phone = normPhone(m[1]);
+      if (!m[2] && req.method === "GET") {
+        const cust = customerByPhone(S, phone);
+        return json(res, 200, { phone, name: cust?.name || ("+" + phone), customer_id: cust?.id || "",
+          sms_opt_in: cust ? !!cust.sms_opt_in : null, opted_out: isOptedOut(S, phone),
+          sms_configured: !!twilioConfig(S),
+          messages: db.prepare(`SELECT * FROM messages WHERE salon_id=? AND phone=?
+            ORDER BY created_at ASC LIMIT 200`).all(S, phone) });
+      }
+      if (m[2] === "/read" && req.method === "POST") {
+        const r = db.prepare("UPDATE messages SET read_at=? WHERE salon_id=? AND phone=? AND direction='in' AND read_at IS NULL")
+          .run(Date.now(), S, phone);
+        return json(res, 200, { ok: true, marked: r.changes });
+      }
+      if (m[2] === "/reply" && req.method === "POST") {
+        const body = String(b.body || "").trim();
+        if (!body) return json(res, 400, { error: "Nhập nội dung trả lời trước." });
+        if (isOptedOut(S, phone))
+          return json(res, 403, { error: "Khách đã nhắn STOP — hệ thống chặn nhắn tiếp. Chỉ nhắn lại khi khách nhắn START." });
+        const cust = customerByPhone(S, phone);
+        const msgId = id("msg_");
+        db.prepare(`INSERT INTO messages(id,salon_id,customer_id,to_name,kind,body,status,created_at,phone,direction)
+          VALUES(?,?,?,?,'inbox_reply',?,'queued',?,?,'out')`)
+          .run(msgId, S, cust?.id || "", cust?.name || ("+" + phone), body, now(), phone);
+        let status = "queued", note = "Chưa cấu hình Twilio — tin trả lời nằm hàng đợi, chưa gửi thật.";
+        if (twilioConfig(S)) {
+          try {
+            const r = await sendSms(S, phone, body);
+            db.prepare("UPDATE messages SET status='sent',sent_at=?,provider_sid=? WHERE id=?").run(now(), r.sid, msgId);
+            status = "sent"; note = "Đã gửi SMS qua Twilio.";
+          } catch (e) {
+            db.prepare("UPDATE messages SET status='failed',send_error=? WHERE id=?").run(String(e.message || e).slice(0, 300), msgId);
+            status = "failed"; note = "Twilio từ chối gửi: " + String(e.message || e);
+          }
+        }
+        audit(user, "Trả lời tin nhắn khách", `số …${phone.slice(-4)} · ${status}`);
+        return json(res, 201, { ok: true, id: msgId, status, message: note });
+      }
+      return json(res, 404, { error: "Không có đường dẫn này." });
+    }
+    if (p === "/api/waitlist" && req.method === "GET") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xem được danh sách chờ." });
+      await expireWaitlistOffers(Date.now(), requestBase(req));
+      const entries = db.prepare("SELECT * FROM waitlist WHERE salon_id=? ORDER BY created_at DESC LIMIT 100").all(S)
+        .map(w => ({ ...w,
+          service_name: db.prepare("SELECT name FROM services WHERE id=?").get(w.service_id)?.name || "Bất kỳ",
+          tech_name: w.tech_id ? (db.prepare("SELECT name FROM techs WHERE id=?").get(w.tech_id)?.name || "") : "Ai cũng được",
+          offer: db.prepare(`SELECT id,status,starts_at,expires_at,accepted_at FROM waitlist_offers
+            WHERE waitlist_id=? ORDER BY created_at DESC`).get(w.id) || null }));
+      return json(res, 200, { waitlist: entries, metrics: v11Metrics(S), sms_configured: !!twilioConfig(S) });
+    }
+    if (p === "/api/waitlist" && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không thêm được khách vào danh sách chờ." });
+      let name = String(b.name || "").trim(), phone = String(b.phone || "").trim(), customerId = b.customer_id || "";
+      if (customerId) {
+        const cust = db.prepare("SELECT * FROM customers WHERE id=? AND salon_id=?").get(customerId, S);
+        if (!cust) return json(res, 404, { error: "Không thấy khách trong hồ sơ tiệm." });
+        name = name || cust.name; phone = phone || cust.phone;
+        if (b.sms_opt_in === undefined && !cust.sms_opt_in)
+          return json(res, 403, { error: "Khách chưa đồng ý nhận tin — không nhắn mời chỗ được. Hỏi khách đồng ý rồi bật opt-in trong hồ sơ." });
+      }
+      if (!name) return json(res, 400, { error: "Thiếu tên khách chờ." });
+      if (normPhone(phone).length < 10) return json(res, 400, { error: "Cần số điện thoại 10 số để nhắn mời khi có chỗ trống." });
+      if (b.sms_opt_in === false) return json(res, 403, { error: "Chỉ khách đã đồng ý nhận tin mới vào danh sách chờ nhắn mời được." });
+      if (b.service_id && !db.prepare("SELECT id FROM services WHERE id=? AND salon_id=?").get(b.service_id, S))
+        return json(res, 404, { error: "Không thấy dịch vụ." });
+      if (b.tech_id && !db.prepare("SELECT id FROM techs WHERE id=? AND salon_id=?").get(b.tech_id, S))
+        return json(res, 404, { error: "Không thấy thợ." });
+      const wid = id("wl_");
+      const minsOrNull = (v) => v === undefined || v === "" || v === null || !Number.isFinite(+v) ? null : Math.min(1439, Math.max(0, Math.round(+v)));
+      db.prepare(`INSERT INTO waitlist(id,salon_id,customer_id,name,phone,service_id,tech_id,date_str,window_start_min,window_end_min,status,source,sms_opt_in,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,'waiting','internal',1,?)`)
+        .run(wid, S, customerId, name, phone, b.service_id || "", b.tech_id || "",
+          /^\d{4}-\d{2}-\d{2}$/.test(b.date_str || "") ? b.date_str : "",
+          minsOrNull(b.window_start_min), minsOrNull(b.window_end_min), Date.now());
+      audit(user, "Thêm khách danh sách chờ", name);
+      return json(res, 201, { id: wid });
+    }
+    m = p.match(/^\/api\/waitlist\/offers\/([^/]+)\/expire$/);
+    if (m && req.method === "POST") {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không xử lý được lời mời danh sách chờ." });
+      const offer = db.prepare("SELECT * FROM waitlist_offers WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!offer) return json(res, 404, { error: "Không thấy lời mời." });
+      if (offer.status !== "offered") return json(res, 409, { error: "Lời mời này không còn hiệu lực." });
+      db.prepare("UPDATE waitlist_offers SET status='expired',expires_at=? WHERE id=?").run(Date.now(), offer.id);
+      db.prepare("UPDATE waitlist SET status='waiting' WHERE id=? AND status='offered'").run(offer.waitlist_id);
+      const freed = db.prepare("SELECT * FROM appointments WHERE id=?").get(offer.appointment_id);
+      const next = freed ? await offerWaitlistForSlot(salonRowFull(), freed, requestBase(req)) : null;
+      audit(user, "Hết hạn lời mời danh sách chờ", next ? "đã mời tiếp " + next.name : "chưa có khách chờ phù hợp tiếp theo");
+      return json(res, 200, { ok: true, next_offer: next ? { name: next.name, sent: !!next.sent } : null,
+        message: next ? "Đã hết hạn lời mời cũ và mời tiếp khách " + next.name + "." : "Đã hết hạn lời mời. Chưa có khách chờ phù hợp tiếp theo." });
+    }
+    m = p.match(/^\/api\/waitlist\/([^/]+)$/);
+    if (m && (req.method === "PATCH" || req.method === "DELETE")) {
+      if (user.role === "tech") return json(res, 403, { error: "Thợ không sửa được danh sách chờ." });
+      const w = db.prepare("SELECT * FROM waitlist WHERE id=? AND salon_id=?").get(m[1], S);
+      if (!w) return json(res, 404, { error: "Không thấy khách trong danh sách chờ." });
+      if (w.status === "booked") return json(res, 409, { error: "Khách này đã nhận chỗ rồi, không hủy khỏi danh sách chờ được." });
+      db.prepare("UPDATE waitlist SET status='cancelled' WHERE id=?").run(w.id);
+      db.prepare("UPDATE waitlist_offers SET status='expired' WHERE waitlist_id=? AND status='offered'").run(w.id);
+      audit(user, "Hủy khách danh sách chờ", w.name);
+      return json(res, 200, { ok: true });
     }
     return json(res, 404, { error: "Không có đường dẫn này." });
   } catch (e) {

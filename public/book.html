@@ -16,7 +16,7 @@ h2{font-size:17px;margin:0 0 12px}.note{color:var(--muted);font-size:13px;line-h
 .slot{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:11px;padding:13px 6px;font-size:15px;font-weight:700;cursor:pointer}
 .slot.on{background:var(--pink);color:#2a0f20;border-color:var(--pink)}
 label{font-size:14px;color:var(--muted);display:block;margin-bottom:12px}
-input[type=text],input[type=tel],input[type=date]{width:100%;margin-top:6px;background:#1b1120;color:var(--ink);border:1px solid var(--line);border-radius:11px;padding:13px;font-size:16px}
+input[type=text],input[type=tel],input[type=date],input[type=time],select{width:100%;margin-top:6px;background:#1b1120;color:var(--ink);border:1px solid var(--line);border-radius:11px;padding:13px;font-size:16px}
 .check{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:14px;line-height:1.5}
 .check input{width:20px;height:20px;margin-top:2px;flex:none}
 .btn{width:100%;background:var(--pink);color:#2a0f20;border:0;border-radius:13px;padding:16px;font-size:17px;font-weight:800;cursor:pointer}
@@ -69,7 +69,17 @@ function render(){
  '<label class="check"><input type="checkbox" id="bkOpt"><span>Text me appointment reminders and occasional offers. Message &amp; data rates may apply. Reply STOP to opt out. (Optional — you can book without this.)</span></label>'+
  '<p class="err" id="bkErr"></p>'+
  '<button class="btn" id="bkBtn" onclick="book()">Book appointment</button>'+
- '<p class="note">No payment needed now. Please arrive 5 minutes early; call the salon if you need to reschedule.</p></div>';
+ '<p class="note">No payment needed now. Please arrive 5 minutes early; call the salon if you need to reschedule.</p></div>'+
+ '<div class="card"><h2>No time that works? Join the waitlist</h2>'+
+ '<p class="note">Tell us what you want and we will text you if a spot opens. First to confirm gets it.</p>'+
+ '<label>Your name<input type="text" id="wlName" autocomplete="name" placeholder="Jane Smith"></label>'+
+ '<label>Mobile phone<input type="tel" id="wlPhone" autocomplete="tel" placeholder="(713) 555-0142"></label>'+
+ '<label>Day you want (optional)<input type="date" id="wlDate" min="'+salonToday(0)+'" max="'+salonToday(info.booking_max_days)+'"></label>'+
+ '<label>Earliest time (optional)<input type="time" id="wlFrom"></label>'+
+ '<label>Latest time (optional)<input type="time" id="wlTo"></label>'+
+ '<label class="check"><input type="checkbox" id="wlOpt"><span>Text me when a spot opens. Message &amp; data rates may apply. Reply STOP to opt out.</span></label>'+
+ '<p class="err" id="wlErr"></p><div id="wlOk"></div>'+
+ '<button class="btn" id="wlBtn" onclick="joinWaitlist()">Join the waitlist</button></div>';
  if(sel.service)loadSlots();
 }
 function pickService(id){sel.service=id;sel.slot=null;
@@ -102,6 +112,23 @@ async function book(){const err=$("#bkErr");err.textContent="";
    '<button class="btn" onclick="location.reload()">Book another appointment</button></div>';
   window.scrollTo(0,0);
  }catch(e){err.textContent=e.message;btn.disabled=false;btn.textContent="Book appointment";loadSlots()}
+}
+async function joinWaitlist(){
+ const err=$("#wlErr");err.textContent="";
+ const name=$("#wlName").value.trim(),phone=$("#wlPhone").value.trim();
+ if(!name){err.textContent="Please enter your name.";return}
+ if(phone.replace(/\D/g,"").length<10){err.textContent="Please enter a valid mobile phone so we can text you.";return}
+ if(!$("#wlOpt").checked){err.textContent="Please tick the text box so we can text you when a spot opens.";return}
+ const toMin=v=>{if(!v)return undefined;const[a,b]=v.split(":").map(Number);return a*60+b};
+ const btn=$("#wlBtn");btn.disabled=true;btn.textContent="Joining…";
+ try{
+  const r=await api("/api/public/"+encodeURIComponent(slug)+"/waitlist",{method:"POST",body:JSON.stringify({
+   name,phone,service_id:sel.service||undefined,tech_id:sel.tech||undefined,
+   date:$("#wlDate").value||undefined,window_start_min:toMin($("#wlFrom").value),
+   window_end_min:toMin($("#wlTo").value),sms_opt_in:true})});
+  $("#wlOk").innerHTML='<p class="note" style="color:var(--green);font-weight:700">'+esc(r.message)+'</p>';
+  btn.textContent="You're on the waitlist";
+ }catch(e){err.textContent=e.message;btn.disabled=false;btn.textContent="Join the waitlist"}
 }
 init();
 </script></body></html>

@@ -21,6 +21,12 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:900px){.two{grid-template-columns:1fr}}
 .note{color:var(--muted);font-size:13px;line-height:1.6}.msg{background:#fff7fb;color:#2a1626;border-radius:14px;padding:12px 14px;line-height:1.5;font-size:14px;margin:8px 0}
 .err{color:var(--red);font-weight:700}.login{max-width:460px;margin:40px auto}
+.bubble{max-width:82%;padding:10px 13px;border-radius:15px;margin:7px 0;line-height:1.5;font-size:14px;white-space:pre-wrap;word-break:break-word}
+.bubble.in{background:var(--card2);border:1px solid var(--line);margin-right:auto}
+.bubble.out{background:#fff7fb;color:#2a1626;margin-left:auto}
+.bubble small{display:block;opacity:.65;margin-top:4px;font-size:11px}
+.conv{display:block;width:100%;text-align:left;background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:11px 13px;margin:7px 0;cursor:pointer;font-size:14px}
+.conv.on{border-color:var(--pink)}textarea{width:100%;margin-top:5px;background:#1b1120;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:15px;font-family:inherit}
 
 .quick{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
 .quick button{padding:16px 10px;font-size:16px;border-radius:14px}
@@ -44,11 +50,11 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 <nav id="tabs"></nav><main id="app">Đang tải…</main><div id="toast"></div><div id="quickbar"></div>
 <script>
 let token=localStorage.getItem("tn-token")||"",me=null,db=null,tab="dashboard";
-const TABS=[["dashboard","Tổng quan"],["leak","Tiền bị rò"],["setup","Cài đặt 15 phút"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
+const TABS=[["dashboard","Tổng quan"],["leak","Tiền bị rò"],["setup","Cài đặt 15 phút"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["inbox","Tin nhắn"],["waitlist","Danh sách chờ"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
 const roleName=r=>({owner:"chủ tiệm",receptionist:"lễ tân",tech:"thợ"}[r]||r);
 function visibleTabs(){return TABS.filter(t=>{
  if(t[0]==="staff"||t[0]==="audit"||t[0]==="leak"||t[0]==="setup")return me&&me.role==="owner";
- if(t[0]==="report"||t[0]==="online")return me&&me.role!=="tech";
+ if(t[0]==="report"||t[0]==="online"||t[0]==="inbox"||t[0]==="waitlist")return me&&me.role!=="tech";
  return true})}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -94,7 +100,7 @@ function showLogin(msg=""){$("#tabs").innerHTML="";
 function pill(s){const m={free:["green","Rảnh"],busy:["pink","Đang làm khách"],off:["red","Nghỉ"],confirmed:["green","Đã xác nhận"],booked:["gold","Đã đặt"],done:["green","Xong"],noshow:["red","No-show"],cancelled:["red","Đã hủy"]};const x=m[s]||["",s];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
 function render(){$("#quickbar").innerHTML=me?'<button class="primary" onclick="go(\'queue\')">+ Walk-in</button><button onclick="go(\'appointments\')">Đặt lịch</button><button onclick="go(\'checkout\')">Checkout</button><button onclick="go(\'dashboard\')">Tổng quan</button>':"";
  $("#tabs").innerHTML=visibleTabs().map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
- '<button onclick="logout()">Đăng xuất</button>';({dashboard,leak,setup,queue,appointments,customers,checkout,winback,services,online,report,staff,audit,account}[tab]||dashboard)()}
+ '<button onclick="logout()">Đăng xuất</button>';({dashboard,leak,setup,queue,appointments,inbox,waitlist,customers,checkout,winback,services,online,report,staff,audit,account}[tab]||dashboard)()}
 function go(t){tab=t;render()}
 async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}token="";localStorage.removeItem("tn-token");showLogin()}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3200)}
@@ -121,6 +127,11 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
  '<div class="card kpi"><b>'+money(o.today.tips)+'</b><span>Tiền tip hôm nay</span>'+deltaText(o.today.tips,o.yesterday.tips,"Hôm qua")+'</div>'+
  '<div class="card kpi"><b>'+o.chairs.busy+' bận · '+o.chairs.free+' trống</b><span>Ghế đang dùng '+o.chairs.busy_pct+'%'+(o.chairs.off?" · "+o.chairs.off+" thợ nghỉ":"")+'</span></div>'+
  '<div class="card kpi"><b>'+o.today_appointments+' lịch hôm nay</b><span>'+o.unconfirmed+' chưa xác nhận · '+o.waiting+' walk-in đang chờ'+(o.longest_wait_mins?" (lâu nhất "+o.longest_wait_mins+" phút)":"")+'</span></div></div>'+
+ (o.v11?'<div class="grid">'+
+ '<div class="card kpi"><b>'+o.v11.missed_call_rescued_7d+' cuộc</b><span>Gọi nhỡ đã nhắn lại cứu khách, 7 ngày qua</span></div>'+
+ '<div class="card kpi"><b>'+o.v11.unread_messages+' tin</b><span>Tin khách chưa đọc trong hộp thư</span></div>'+
+ '<div class="card kpi"><b>'+o.v11.waitlist_waiting+' khách</b><span>Đang chờ chỗ trống trong danh sách chờ</span></div>'+
+ '<div class="card kpi"><b>'+o.v11.waitlist_filled_7d+' chỗ</b><span>Chỗ hủy đã lấp bằng danh sách chờ, 7 ngày qua</span></div></div>':"")+
  (o.sample_note?'<p class="note">'+esc(o.sample_note)+'</p>':"")+
  '<div class="card"><h2>Việc cần xử lý</h2>'+
  (o.alerts.length?o.alerts.map(a=>'<button class="alert '+a.level+'" onclick="go(\''+a.tab+'\')"><span>'+esc(a.text)+'</span><b>Xử lý →</b></button>').join("")
@@ -206,9 +217,10 @@ function appointments(){
   act(async()=>{try{await api("/api/appointments",{method:"POST",body:JSON.stringify(f)})}
    catch(e){if(confirm(e.message+"\n\nGhi đè đặt ngoài ca?")){f.override_shift=true;await api("/api/appointments",{method:"POST",body:JSON.stringify(f)})}else throw e}},"Đã lưu lịch hẹn.")};
 }
-function apptStatus(id,s){const label={confirmed:"xác nhận lịch này",noshow:"đánh dấu khách no-show",cancelled:"hủy lịch này"}[s]||s;
+async function apptStatus(id,s){const label={confirmed:"xác nhận lịch này",noshow:"đánh dấu khách no-show",cancelled:"hủy lịch này"}[s]||s;
  if(s!=="confirmed"&&!confirm("Anh/chị chắc muốn "+label+"?"))return;
- act(()=>api("/api/appointments/"+id,{method:"PATCH",body:JSON.stringify({status:s})}),"Đã "+label+".")}
+ try{const r=await api("/api/appointments/"+id,{method:"PATCH",body:JSON.stringify({status:s})});
+  await load();toast("Đã "+label+"."+(r.waitlist_offer?" "+r.waitlist_offer.message:""))}catch(e){alert(e.message)}}
 function customers(){
  $("#app").innerHTML='<div class="card"><h2>Thêm khách hàng</h2><form id="cForm">'+
  '<label>Tên khách<input name="name" required></label><label>Số điện thoại<input name="phone"></label>'+
@@ -419,6 +431,135 @@ async function exportCSV(){const r=await fetch("/api/export/customers.csv",{head
  if(!r.ok){alert("Không xuất được CSV.");return}
  const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download="customers.csv";a.click()}
 
+
+// --- v1.1: hộp thư 2 chiều + gọi nhỡ nhắn lại + danh sách chờ ---
+let inboxPhone="",inboxQ="";
+const msgTime=t=>new Date(t).toLocaleString("vi-VN",{timeZone:me.timezone||"America/Chicago",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+async function inbox(){
+ $("#app").innerHTML='<div class="card"><h2>Tin nhắn khách</h2><p class="note">Đang tải hộp thư…</p></div>';
+ let data,cfg;
+ try{data=await api("/api/inbox"+(inboxQ?"?q="+encodeURIComponent(inboxQ):""));cfg=await api("/api/settings/missed-call")}
+ catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ if(!inboxPhone&&data.conversations.length)inboxPhone=data.conversations[0].phone;
+ let thread=null;
+ if(inboxPhone){try{thread=await api("/api/inbox/"+inboxPhone);
+  if(thread.messages.some(x=>x.direction==="in"&&!x.read_at))await api("/api/inbox/"+inboxPhone+"/read",{method:"POST",body:"{}"})}catch(e){}}
+ const kindLabel={missed_call:"Gọi nhỡ nhắn lại",waitlist_offer:"Mời nhận chỗ trống",inbox_reply:"Trả lời khách",inbound:"Khách nhắn đến",confirmation:"Xác nhận lịch",reminder_24h:"Nhắc hẹn 24h",reminder_48h:"Nhắc hẹn 48h",review_rebook:"Xin review",winback:"Kéo khách lặn"};
+ const statusLabel={queued:"đang chờ gửi",sent:"đã gửi",received:"đã nhận",failed:"gửi lỗi",skipped:"đã bỏ qua"};
+ $("#app").innerHTML=
+ '<div class="card"><h2>Gọi nhỡ nhắn lại tự động</h2>'+
+ '<p class="note">'+esc(cfg.note)+'</p>'+
+ '<p class="note">7 ngày qua đã cứu <b>'+data.metrics.missed_call_rescued_7d+'</b> cuộc gọi nhỡ thật'+
+ (data.metrics.missed_call_simulated_7d?' · '+data.metrics.missed_call_simulated_7d+' lần mô phỏng':"")+
+ '. Khách gọi lúc thợ bận tay hoặc ngoài giờ sẽ nhận tin tiếng Anh kèm link đặt lịch trong 60 giây. Số đã nhắn STOP không bị nhắn lại, cùng một số không bị nhắn trùng trong 4 giờ.</p>'+
+ '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label style="flex:1;min-width:210px">Mô phỏng cuộc gọi nhỡ từ số khách<input id="simPhone" placeholder="(713) 555-0142"></label>'+
+ '<button class="btn primary" onclick="simulateMissed()">Mô phỏng gọi nhỡ</button></div>'+
+ '<p class="note">Mô phỏng chỉ để demo cho chủ tiệm xem: tin vào hộp thư bên dưới, ghi rõ mô phỏng, chưa gửi SMS thật.</p>'+
+ (me.role==="owner"?'<form id="mcForm" style="margin-top:10px">'+
+  '<label>Bật/tắt<select name="enabled"><option value="1" '+(cfg.enabled?"selected":"")+'>Đang bật</option><option value="0" '+(!cfg.enabled?"selected":"")+'>Đang tắt</option></select></label>'+
+  '<label>Chống nhắn trùng 4 giờ<select name="dedupe"><option value="1" '+(cfg.dedupe?"selected":"")+'>Bật chống trùng</option><option value="0" '+(!cfg.dedupe?"selected":"")+'>Tắt chống trùng</option></select></label>'+
+  '<label>Số điện thoại thật của tiệm (để chuyển cuộc gọi)<input name="salon_phone" placeholder="+17135550199" value="'+esc(cfg.salon_phone||"")+'"></label>'+
+  '<label>Giờ mở cửa<input type="time" name="open_t" value="'+minToTime(cfg.open_min)+'"></label>'+
+  '<label>Giờ đóng cửa<input type="time" name="close_t" value="'+minToTime(cfg.close_min)+'"></label>'+
+  '<label>Giờ yên lặng bắt đầu<input type="time" name="quiet_start_t" value="'+minToTime(cfg.quiet_start_min)+'"></label>'+
+  '<label>Giờ yên lặng kết thúc<input type="time" name="quiet_end_t" value="'+minToTime(cfg.quiet_end_min)+'"></label>'+
+  '<label style="grid-column:1/-1">Mẫu tin tiếng Anh gửi khách (giữ {salon} và {booking_link})<textarea name="template" rows="3">'+esc(cfg.template)+'</textarea></label>'+
+  '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu cài đặt gọi nhỡ</button></label></form>'+
+  '<p class="note">Khi nối số Twilio thật: webhook Voice trỏ về <b>'+esc(cfg.voice_webhook_url)+'</b>, webhook SMS trỏ về <b>'+esc(cfg.sms_webhook_url)+'</b>. Trong giờ mở cửa hệ thống chuyển cuộc gọi về số thật của tiệm, không bắt máy mới nhắn lại; ngoài giờ nhắn lại ngay.</p>'
+ :'<p class="note">Chỉ chủ tiệm đổi được cài đặt gọi nhỡ.</p>')+
+ (data.missed_calls.length?'<h2 style="margin-top:16px">Cuộc gọi nhỡ gần nhất</h2><table><tr><th>Số khách</th><th>Kết quả</th><th>Lúc</th></tr>'+
+  data.missed_calls.map(x=>'<tr><td>…'+esc(x.phone.slice(-4))+(x.simulated?' <span class="pill gold">mô phỏng</span>':"")+'</td><td>'+
+   esc({texted:"Đã gửi SMS nhắn lại",queued:"Đã xếp hàng đợi SMS",simulated:"Mô phỏng, chưa gửi thật",skipped_dedupe:"Chống trùng 4 giờ",skipped_optout:"Khách đã STOP",skipped_quiet:"Giờ yên lặng",skipped_disabled:"Đang tắt tính năng",answered:"Đã bắt máy",failed:"Gửi lỗi"}[x.status]||x.status)+
+   '</td><td>'+msgTime(x.created_at)+'</td></tr>').join("")+'</table>':"")+'</div>'+
+ '<div class="two"><div class="card"><h2>Hội thoại ('+data.conversations.length+')</h2>'+
+ '<label>Tìm theo tên hoặc số điện thoại<input id="inboxQ" placeholder="Sarah hoặc 555-0142" value="'+esc(inboxQ)+'" oninput="inboxQ=this.value;clearTimeout(window._iq);window._iq=setTimeout(inbox,450)"></label>'+
+ (data.conversations.length?data.conversations.map(c=>'<button class="conv '+(c.phone===inboxPhone?"on":"")+'" onclick="inboxPhone=\''+c.phone+'\';inbox()">'+
+  '<b>'+esc(c.name)+'</b> · …'+esc(c.phone.slice(-4))+
+  (c.unread?' <span class="pill red">'+c.unread+' chưa đọc</span>':"")+
+  (c.opted_out?' <span class="pill red">Đã STOP</span>':"")+
+  (c.simulated?' <span class="pill gold">mô phỏng</span>':"")+
+  '<br><span class="note">'+esc(String(c.last_body||"").slice(0,110))+' · '+msgTime(c.last_at)+'</span></button>').join("")
+  :'<p class="note">Chưa có hội thoại nào. Bấm mô phỏng gọi nhỡ ở trên để xem tin nhắn lại trông thế nào, hoặc chờ khách nhắn vào số Twilio của tiệm.</p>')+'</div>'+
+ '<div class="card"><h2>'+(thread?esc(thread.name)+" · …"+esc(thread.phone.slice(-4)):"Chọn một hội thoại")+'</h2>'+
+ (thread?'<div>'+thread.messages.map(x=>'<div class="bubble '+x.direction+'">'+esc(x.body)+
+   '<small>'+esc(kindLabel[x.kind]||x.kind)+' · '+esc(statusLabel[x.status]||x.status)+(x.simulated?" · mô phỏng, chưa gửi thật":"")+' · '+msgTime(x.created_at)+'</small></div>').join("")+'</div>'+
+  (thread.opted_out?'<p class="err">Khách đã nhắn STOP — hệ thống chặn nhắn tiếp cho tới khi khách nhắn START.</p>'
+  :'<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">'+
+   '<button class="btn small" onclick="quickReply(\'price\')">Mẫu: báo giá</button>'+
+   '<button class="btn small" onclick="quickReply(\'hours\')">Mẫu: giờ mở cửa</button>'+
+   '<button class="btn small" onclick="quickReply(\'book\')">Mẫu: link đặt lịch</button></div>'+
+   '<label>Trả lời khách bằng tiếng Anh<textarea id="replyBody" rows="3" placeholder="Hi, thanks for texting us! ..."></textarea></label>'+
+   '<button class="btn primary" style="margin-top:8px" onclick="sendReply()">Gửi trả lời</button>'+
+   '<p class="note">'+(thread.sms_configured?"Tin sẽ gửi thật qua Twilio của tiệm.":"Chưa cấu hình Twilio: tin trả lời nằm hàng đợi và ghi rõ chưa gửi thật.")+'</p>')
+ :'<p class="note">Tin khách nhắn đến, tin gọi nhỡ nhắn lại và tin mời danh sách chờ đều nằm ở đây theo từng khách.</p>')+'</div></div>';
+ const mf=$("#mcForm");
+ if(mf)mf.onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  act(()=>api("/api/settings/missed-call",{method:"PATCH",body:JSON.stringify({
+   enabled:f.enabled==="1",dedupe:f.dedupe==="1",salon_phone:f.salon_phone,template:f.template,
+   open_min:timeToMin(f.open_t),close_min:timeToMin(f.close_t),
+   quiet_start_min:timeToMin(f.quiet_start_t),quiet_end_min:timeToMin(f.quiet_end_t)})}),
+   "Đã lưu cài đặt gọi nhỡ nhắn lại.").then(()=>{tab="inbox";inbox()})};
+}
+async function simulateMissed(){const phone=$("#simPhone").value.trim();
+ if(!phone){alert("Nhập số điện thoại khách gọi nhỡ để mô phỏng.");return}
+ try{const r=await api("/api/missed-call/simulate",{method:"POST",body:JSON.stringify({phone})});
+  inboxPhone=r.phone;await load();tab="inbox";await inbox();toast(r.message)}catch(e){alert(e.message)}}
+function quickReply(kind){const sal=db.salon||{};const link=location.origin+"/book/"+(sal.slug||"");
+ const first=(db.customers.find(c=>String(c.phone||"").replace(/\D/g,"").slice(-10)===inboxPhone.slice(-10))?.name||"there").split(" ")[0];
+ const texts={
+  price:"Hi "+first+", thanks for texting "+(me.salonName||"us").replace(" (demo)","")+"! A gel manicure is $48 and an acrylic fill is $62. You can see all services and book here: "+link,
+  hours:"Hi "+first+", we are open 9 AM to 7 PM. Book online anytime here: "+link,
+  book:"Hi "+first+", you can book online in under a minute here: "+link+" Pick your service, tech and time — we will save your spot."};
+ $("#replyBody").value=texts[kind]||"";$("#replyBody").focus()}
+async function sendReply(){const body=$("#replyBody").value.trim();
+ if(!body){alert("Nhập nội dung trả lời trước.");return}
+ try{const r=await api("/api/inbox/"+inboxPhone+"/reply",{method:"POST",body:JSON.stringify({body})});
+  await load();tab="inbox";await inbox();toast(r.message)}catch(e){alert(e.message)}}
+
+async function waitlist(){
+ $("#app").innerHTML='<div class="card"><h2>Danh sách chờ lấp chỗ hủy</h2><p class="note">Đang tải…</p></div>';
+ let data;try{data=await api("/api/waitlist")}
+ catch(e){$("#app").innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>';return}
+ const stPill=x=>({waiting:'<span class="pill gold">Đang chờ</span>',offered:'<span class="pill pink">Đã mời, chờ xác nhận</span>',
+  booked:'<span class="pill green">Đã nhận chỗ</span>',cancelled:'<span class="pill red">Đã hủy</span>'}[x]||esc(x));
+ $("#app").innerHTML=
+ '<div class="card"><h2>Danh sách chờ lấp chỗ hủy</h2>'+
+ '<p class="note">Khách muốn giờ đẹp mà hết chỗ thì cho vào đây. Khi có lịch bị hủy hoặc no-show, hệ thống tự nhắn mời khách chờ phù hợp nhất kèm link xác nhận hạn 30 phút; ai xác nhận trước được chỗ, hết hạn tự mời người tiếp theo. Chỉ nhắn khách đã đồng ý nhận tin. 7 ngày qua đã lấp <b>'+data.metrics.waitlist_filled_7d+'</b> chỗ, đang có <b>'+data.metrics.waitlist_waiting+'</b> khách chờ.</p>'+
+ '<form id="wlForm">'+
+ '<label>Khách quen (chọn hoặc nhập tay bên cạnh)<select name="customer_id" id="wlCust"><option value="">Nhập tay</option>'+
+ db.customers.map(c=>'<option value="'+c.id+'">'+esc(c.name)+(c.sms_opt_in?"":" (chưa opt-in)")+'</option>').join("")+'</select></label>'+
+ '<label>Tên khách<input name="name" id="wlName" placeholder="Jane Smith"></label>'+
+ '<label>Số điện thoại<input name="phone" id="wlPhone" placeholder="(713) 555-0142"></label>'+
+ '<label>Dịch vụ<select name="service_id"><option value="">Dịch vụ bất kỳ</option>'+svcOptions()+'</select></label>'+
+ '<label>Thợ mong muốn<select name="tech_id"><option value="">Ai cũng được</option>'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select></label>'+
+ '<label>Ngày mong muốn<input type="date" name="date_str"></label>'+
+ '<label>Khung giờ từ<input type="time" name="window_start_t"></label>'+
+ '<label>Khung giờ đến<input type="time" name="window_end_t"></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%">Thêm vào danh sách chờ</button></label></form>'+
+ '<p class="note">Để trống ngày/khung giờ nghĩa là giờ nào trống cũng mời. Khách cũng tự đăng ký chờ được ở cuối trang đặt lịch online của tiệm.</p></div>'+
+ '<div class="card"><h2>Khách đang chờ ('+data.waitlist.filter(w=>["waiting","offered"].includes(w.status)).length+')</h2>'+
+ (data.waitlist.length?'<table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Ngày / khung giờ</th><th>Trạng thái</th><th></th></tr>'+
+ data.waitlist.map(w=>'<tr><td><b>'+esc(w.name)+'</b><br><span class="note">…'+esc(String(w.phone).replace(/\D/g,"").slice(-4))+' · '+(w.source==="online"?"khách tự đăng ký":"tiệm thêm tay")+'</span></td>'+
+  '<td>'+esc(w.service_name)+'</td><td>'+esc(w.tech_name)+'</td>'+
+  '<td>'+esc(w.date_str||"Ngày nào cũng được")+(w.window_start_min!=null?"<br>"+minToTime(w.window_start_min)+"–"+minToTime(w.window_end_min??1439):"")+'</td>'+
+  '<td>'+stPill(w.status)+(w.offer&&w.status==="offered"?'<br><span class="note">Hạn xác nhận: '+msgTime(w.offer.expires_at)+'</span>':"")+
+  (w.offer&&w.offer.status==="expired"?'<br><span class="note">Lời mời trước đã hết hạn</span>':"")+'</td>'+
+  '<td>'+(w.status==="offered"&&w.offer?'<button class="btn small" onclick="expireOffer(\''+w.offer.id+'\')">Hết hạn, mời người tiếp theo</button> ':"")+
+  (["waiting","offered"].includes(w.status)?'<button class="btn small" onclick="cancelWaitlist(\''+w.id+'\',\''+esc(w.name)+'\')">Hủy chờ</button>':"")+'</td></tr>').join("")+'</table>'
+ :'<p class="note">Chưa có khách nào trong danh sách chờ. Thêm khách đầu tiên ở form trên, rồi hủy thử một lịch hẹn sắp tới để xem hệ thống tự mời.</p>')+'</div>';
+ $("#wlCust").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);
+  if(c){$("#wlName").value=c.name;$("#wlPhone").value=c.phone||""}};
+ $("#wlForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  if(f.window_start_t)f.window_start_min=timeToMin(f.window_start_t);
+  if(f.window_end_t)f.window_end_min=timeToMin(f.window_end_t);
+  delete f.window_start_t;delete f.window_end_t;
+  act(()=>api("/api/waitlist",{method:"POST",body:JSON.stringify(f)}),"Đã thêm khách vào danh sách chờ.").then(()=>{tab="waitlist";waitlist()})};
+}
+async function expireOffer(id){try{const r=await api("/api/waitlist/offers/"+id+"/expire",{method:"POST",body:"{}"});
+ await load();tab="waitlist";await waitlist();toast(r.message)}catch(e){alert(e.message)}}
+function cancelWaitlist(id,name){if(confirm("Hủy "+name+" khỏi danh sách chờ?"))
+ act(()=>api("/api/waitlist/"+id,{method:"DELETE"}),"Đã hủy khỏi danh sách chờ.").then(()=>{tab="waitlist";waitlist()})}
+
 // --- v1.0: Tiền bị rò + pilot + wizard cài đặt + QR + review/Twilio + CSV ---
 let pilotDays=14;
 async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò</h2><p class="note">Đang tính từ dữ liệu thật của tiệm…</p></div>';
@@ -432,6 +573,11 @@ async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò
  '<div class="card kpi"><b>'+r.empty_chair_hours_week+' ghế-giờ</b><span>Ghế trống T2–T5 giờ thấp điểm, 7 ngày tới</span></div>'+
  '<div class="card kpi"><b>'+r.lapsed_count+' khách</b><span>Lặn quá 45 ngày ('+r.lapsed_optin_count+' nhắn được)</span></div>'+
  '<div class="card kpi"><b>'+money(r.avg_ticket)+'</b><span>Ticket trung bình ('+r.bills_sample+' bill mẫu)</span></div></div>'+
+ (r.v11?'<div class="grid">'+
+ '<div class="card kpi"><b>'+r.v11.missed_call_rescued_7d+' / '+r.v11.missed_call_rescued_30d+'</b><span>Cuộc gọi nhỡ đã cứu 7 ngày / 30 ngày</span></div>'+
+ '<div class="card kpi"><b>'+r.v11.waitlist_filled_7d+' / '+r.v11.waitlist_filled_30d+'</b><span>Chỗ hủy đã lấp 7 ngày / 30 ngày</span></div>'+
+ '<div class="card kpi"><b>'+r.v11.waitlist_waiting+' khách</b><span>Đang trong danh sách chờ chỗ trống</span></div>'+
+ '<div class="card kpi"><b>'+r.v11.unread_messages+' tin</b><span>Tin khách chưa đọc'+(r.v11.oldest_unread_mins>=60?", cũ nhất "+r.v11.oldest_unread_mins+" phút":"")+'</span></div></div>':"")+
  '<p class="note">'+esc(r.note)+'</p>'+
  r.items.map(x=>'<div class="card"><h2>'+esc(x.title)+'</h2><p>'+esc(x.detail)+'</p>'+
   '<p><b>Ước tính lấy lại: '+money(x.realistic_usd)+(x.key==="empty_chairs"?"/tuần":"")+'</b> · trần nếu lấp hết: '+money(x.gross_usd)+'</p>'+
@@ -445,7 +591,10 @@ async function leak(){$("#app").innerHTML='<div class="card"><h2>Tiền bị rò
   '<table><tr><th>Chỉ số</th><th>'+p.days+' ngày trước</th><th>'+p.days+' ngày sau</th><th>Thay đổi</th></tr>'+
   pilotRow("Số bill","bills",v=>v)+pilotRow("Doanh thu","revenue",money)+pilotRow("Ticket trung bình","avg_ticket",money)+
   pilotRow("Bill giờ thấp điểm T2–T5","low_hour_bills",v=>v)+pilotRow("Khách quen quay lại","returning_customers",v=>v)+
-  pilotRow("Lịch đặt online","online_bookings",v=>v)+pilotRow("No-show","noshow",v=>v)+
+  pilotRow("Lịch đặt online","online_bookings",v=>v)+
+  pilotRow("Cuộc gọi nhỡ đã cứu","missed_call_rescued",v=>v)+
+  pilotRow("Chỗ hủy đã lấp (danh sách chờ)","waitlist_filled",v=>v)+
+  pilotRow("No-show","noshow",v=>v)+
   pilotRow("Tỷ lệ no-show","noshow_rate_pct",v=>v+"%")+'</table><p class="note">'+esc(p.sample_note)+'</p>'
  :'<p class="note">'+esc(p.message)+' Chốt mốc hôm nay, hệ thống tự so 14/30 ngày trước và sau: bill, doanh thu, ghế giờ thấp điểm, khách quay lại, no-show. Đây là số để chứng minh hiệu quả khi gia hạn.</p>'+
   '<button class="btn primary" onclick="startPilot()">Bắt đầu pilot từ hôm nay</button>')+'</div>'}

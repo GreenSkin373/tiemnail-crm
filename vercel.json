@@ -1,4 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/book/:slug", "destination": "/api/book/:slug" }]
+  "rewrites": [
+    {
+      "source": "/book/:slug",
+      "destination": "/api/book/:slug"
+    },
+    {
+      "source": "/waitlist/:token",
+      "destination": "/api/waitlist/:token"
+    }
+  ]
 }

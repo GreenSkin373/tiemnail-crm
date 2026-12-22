@@ -7,7 +7,7 @@ Bản này chỉ để xem và bấm thử qua link công khai. **Không dùng c
 - Tài khoản demo: `owner@lotus.example` / `Demo1234!` (dữ liệu mẫu tự tạo lại sau mỗi lần reset).
 
 Deploy: import thư mục này vào Vercel, framework preset "Other", không cần build command, root directory là thư mục chứa `vercel.json`.
-Bản chạy thật cho tiệm dùng gói Docker/VPS v1.0.
+Bản chạy thật cho tiệm dùng gói Docker/VPS v1.1.
 
 Deploy tu dong: moi lan push len nhanh main, Vercel tu deploy ban moi.
 
