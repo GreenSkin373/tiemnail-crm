@@ -7,10 +7,12 @@ Bản này chỉ để xem và bấm thử qua link công khai. **Không dùng c
 - Tài khoản demo: `owner@lotus.example` / `Demo1234!` (dữ liệu mẫu tự tạo lại sau mỗi lần reset).
 
 Deploy: import thư mục này vào Vercel, framework preset "Other", không cần build command, root directory là thư mục chứa `vercel.json`.
-Bản chạy thật cho tiệm dùng gói Docker/VPS v0.5.
+Bản chạy thật cho tiệm dùng gói Docker/VPS v0.9.
 
 Deploy tu dong: moi lan push len nhanh main, Vercel tu deploy ban moi.
 
 Bản v0.6: tab Nhân viên (chủ tạo/khóa tài khoản lễ tân, thợ; đặt lại mật khẩu), tab Báo cáo 7/30 ngày, tab Nhật ký thao tác, tab Tài khoản để đổi mật khẩu, tìm khách, lọc lịch theo ngày. Quên mật khẩu: bản demo chưa có SMTP nên chủ đặt lại giúp trong tab Nhân viên hoặc tạo mã đặt lại đưa nhân viên nhập ở màn hình đăng nhập; lên VPS cấu hình SMTP mới gửi mã qua email. Gói chạy thật: tiemnail-crm-backend-v0.6.tar.gz.
 
 Ban v0.8: man hinh chu toi uu cho chu tiem (so lieu hom nay, viec can xu ly, nut nhanh tren dien thoai).
+
+Bản v0.9: đặt lịch online cho khách tại /book/lotus-nail-spa (tiếng Anh, chọn dịch vụ/thợ/giờ trống thật) + giờ làm việc thợ (ca tuần, ngày nghỉ, ngoài ca không chia turn/đặt lịch). Chủ copy link, bật/tắt và khai ca trong tab Đặt lịch online. Gói chạy thật: tiemnail-crm-backend-v0.9.tar.gz.

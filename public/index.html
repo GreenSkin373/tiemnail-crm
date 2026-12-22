@@ -44,11 +44,11 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 <nav id="tabs"></nav><main id="app">Đang tải…</main><div id="toast"></div><div id="quickbar"></div>
 <script>
 let token=localStorage.getItem("tn-token")||"",me=null,db=null,tab="dashboard";
-const TABS=[["dashboard","Tổng quan"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
+const TABS=[["dashboard","Tổng quan"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["online","Đặt lịch online"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
 const roleName=r=>({owner:"chủ tiệm",receptionist:"lễ tân",tech:"thợ"}[r]||r);
 function visibleTabs(){return TABS.filter(t=>{
  if(t[0]==="staff"||t[0]==="audit")return me&&me.role==="owner";
- if(t[0]==="report")return me&&me.role!=="tech";
+ if(t[0]==="report"||t[0]==="online")return me&&me.role!=="tech";
  return true})}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -94,7 +94,7 @@ function showLogin(msg=""){$("#tabs").innerHTML="";
 function pill(s){const m={free:["green","Rảnh"],busy:["pink","Đang làm khách"],off:["red","Nghỉ"],confirmed:["green","Đã xác nhận"],booked:["gold","Đã đặt"],done:["green","Xong"],noshow:["red","No-show"],cancelled:["red","Đã hủy"]};const x=m[s]||["",s];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
 function render(){$("#quickbar").innerHTML=me?'<button class="primary" onclick="go(\'queue\')">+ Walk-in</button><button onclick="go(\'appointments\')">Đặt lịch</button><button onclick="go(\'checkout\')">Checkout</button><button onclick="go(\'dashboard\')">Tổng quan</button>':"";
  $("#tabs").innerHTML=visibleTabs().map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
- '<button onclick="logout()">Đăng xuất</button>';({dashboard,queue,appointments,customers,checkout,winback,services,report,staff,audit,account}[tab]||dashboard)()}
+ '<button onclick="logout()">Đăng xuất</button>';({dashboard,queue,appointments,customers,checkout,winback,services,online,report,staff,audit,account}[tab]||dashboard)()}
 function go(t){tab=t;render()}
 async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}token="";localStorage.removeItem("tn-token");showLogin()}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3200)}
@@ -150,7 +150,20 @@ function dashboard(){const d=db.dashboard,o=db.owner_home;
 function apptTable(list){if(!list.length)return '<p class="note">Chưa có lịch nào.</p>';
  return '<table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th></tr>'+
  list.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td></tr>').join("")+'</table>'}
-function suggest(q){const free=db.techs.filter(t=>t.status==="free");
+function inShiftNow(techId){const rows=(db.schedules||[]).filter(x=>x.tech_id===techId);
+ const offs=(db.days_off||[]).filter(x=>x.tech_id===techId);
+ if(!rows.length&&!offs.length)return true;
+ const tz=me.timezone||"America/Chicago";
+ const parts=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).formatToParts(new Date());
+ const o={};parts.forEach(x=>o[x.type]=x.value);
+ const dateStr=o.year+"-"+o.month+"-"+o.day;
+ if(offs.some(x=>x.date_str===dateStr))return false;
+ if(!rows.length)return true;
+ const wd=new Date(dateStr+"T12:00:00Z").getUTCDay();
+ const row=rows.find(x=>x.weekday===wd);if(!row)return false;
+ const mins=(+o.hour%24)*60+(+o.minute);
+ return mins>=row.start_min&&mins<row.end_min}
+function suggest(q){const free=db.techs.filter(t=>t.status==="free"&&inShiftNow(t.id));
  if(q.request_tech_id)return free.find(t=>t.id===q.request_tech_id)||null;
  return free.filter(t=>t.skills.includes(q.service_id)).sort((a,b)=>a.turns_today-b.turns_today)[0]||null}
 function queue(){
@@ -171,7 +184,10 @@ function queue(){
  $("#tForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.skills=db.services.map(s=>s.id);
   act(()=>api("/api/techs",{method:"POST",body:JSON.stringify(f)}))};
 }
-function assignTurn(id){act(()=>api("/api/queue/"+id+"/assign",{method:"POST",body:"{}"}),"Đã giao turn.")}
+async function assignTurn(id){try{await api("/api/queue/"+id+"/assign",{method:"POST",body:"{}"});await load();toast("Đã giao turn.")}
+ catch(e){if(confirm(e.message+"\n\nGhi đè giao turn ngoài ca?")){
+  try{await api("/api/queue/"+id+"/assign",{method:"POST",body:JSON.stringify({override_shift:true})});await load();toast("Đã giao turn (ghi đè ngoài ca).")}
+  catch(e2){alert(e2.message)}}}}
 function cycleTech(id,s){const next=s==="free"?"busy":s==="busy"?"off":"free";
  act(()=>api("/api/techs/"+id+"/status",{method:"PATCH",body:JSON.stringify({status:next})}))}
 function appointments(){
@@ -186,7 +202,8 @@ function appointments(){
  '<div class="card"><h2>Tất cả lịch hẹn</h2><label style="max-width:240px">Lọc theo ngày<input type="date" id="apptDate" onchange="filterApptDate(this.value)"></label><div id="apptList">'+apptRows(db.appointments)+'</div></div>';
  $("#aForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
   f.starts_at=zonedToEpoch(f.starts_local,me.timezone||'America/Chicago');delete f.starts_local;
-  act(()=>api("/api/appointments",{method:"POST",body:JSON.stringify(f)}))};
+  act(async()=>{try{await api("/api/appointments",{method:"POST",body:JSON.stringify(f)})}
+   catch(e){if(confirm(e.message+"\n\nGhi đè đặt ngoài ca?")){f.override_shift=true;await api("/api/appointments",{method:"POST",body:JSON.stringify(f)})}else throw e}},"Đã lưu lịch hẹn.")};
 }
 function apptStatus(id,s){const label={confirmed:"xác nhận lịch này",noshow:"đánh dấu khách no-show",cancelled:"hủy lịch này"}[s]||s;
  if(s!=="confirmed"&&!confirm("Anh/chị chắc muốn "+label+"?"))return;
@@ -244,6 +261,62 @@ function zonedToEpoch(localStr,tz){
  return guess;
 }
 
+let schedTechId="";
+const WD=["Chủ nhật","Thứ hai","Thứ ba","Thứ tư","Thứ năm","Thứ sáu","Thứ bảy"];
+const minToTime=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+const timeToMin=v=>{const[a,b]=v.split(":").map(Number);return a*60+b};
+function online(){const sal=db.salon||{};const link=location.origin+"/book/"+(sal.slug||"");
+ if(!schedTechId||!tech(schedTechId))schedTechId=db.techs[0]?.id||"";
+ const rows=(db.schedules||[]).filter(x=>x.tech_id===schedTechId);
+ const offs=(db.days_off||[]).filter(x=>x.tech_id===schedTechId);
+ const hasSchedule=rows.length>0;
+ $("#app").innerHTML=
+ '<div class="card"><h2>Link đặt lịch online cho khách</h2>'+
+ '<p class="note">Gửi link này cho khách hoặc gắn lên Google/Facebook của tiệm. Khách chọn dịch vụ, thợ và giờ trống thật; lịch tự vào hệ thống, ghi nguồn Online.</p>'+
+ '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="bookLink" readonly value="'+esc(link)+'" style="flex:1;min-width:240px;margin:0">'+
+ '<button class="btn primary" onclick="copyBookLink()">Copy link</button>'+
+ '<a class="btn" href="'+esc(link)+'" target="_blank" rel="noopener" style="text-decoration:none">Mở thử</a></div>'+
+ '<form id="onlineCfg" style="margin-top:14px">'+
+ '<label>Đặt lịch online<select name="online_enabled"><option value="1" '+(sal.online_enabled?"selected":"")+'>Đang bật</option><option value="0" '+(!sal.online_enabled?"selected":"")+'>Đang tắt</option></select></label>'+
+ '<label>Đặt trước tối thiểu (giờ)<input name="booking_min_hours" type="number" min="0" max="72" value="'+(sal.booking_min_hours??1)+'"></label>'+
+ '<label>Đặt xa nhất (ngày)<input name="booking_max_days" type="number" min="1" max="90" value="'+(sal.booking_max_days??30)+'"></label>'+
+ '<label>&nbsp;<button class="btn primary" style="width:100%" '+(me.role!=="owner"?"disabled title='Chỉ chủ tiệm đổi được'":"")+'>Lưu cài đặt</button></label></form>'+
+ (me.role!=="owner"?'<p class="note">Chỉ chủ tiệm bật/tắt và đổi khoảng đặt trước được.</p>':"")+'</div>'+
+ '<div class="card"><h2>Giờ làm việc của thợ</h2>'+
+ '<label style="max-width:300px">Chọn thợ<select onchange="schedTechId=this.value;render()">'+
+ db.techs.map(t=>'<option value="'+t.id+'" '+(t.id===schedTechId?"selected":"")+'>'+esc(t.name)+'</option>').join("")+'</select></label>'+
+ '<p class="note">'+(hasSchedule?"Thợ này đã khai ca: ngoài ca sẽ không được đề xuất chia turn, khách không đặt online được, đặt nội bộ bị chặn trừ khi ghi đè."
+   :"Thợ này chưa khai ca: đặt online mặc định 9:00–19:00 mọi ngày, chia turn vẫn tính bình thường. Khai ca ở dưới để hệ thống chặn đúng giờ nghỉ.")+'</p>'+
+ '<table><tr><th>Ngày</th><th>Đi làm</th><th>Giờ bắt đầu</th><th>Giờ kết thúc</th></tr>'+
+ WD.map((name,wd)=>{const r=rows.find(x=>x.weekday===wd);
+  return '<tr><td><b>'+name+'</b></td><td><input type="checkbox" id="schOn'+wd+'" '+(r||!hasSchedule&&wd!==0?"checked":"")+' style="width:22px;height:22px"></td>'+
+  '<td><input type="time" id="schStart'+wd+'" value="'+minToTime(r?r.start_min:540)+'"></td>'+
+  '<td><input type="time" id="schEnd'+wd+'" value="'+minToTime(r?r.end_min:1140)+'"></td></tr>'}).join("")+'</table>'+
+ '<h2 style="margin-top:16px">Ngày nghỉ riêng</h2>'+
+ (offs.length?'<p>'+offs.map(o=>'<span class="pill gold">'+esc(o.date_str)+'</span>').join(" ")+'</p>':'<p class="note">Chưa có ngày nghỉ riêng.</p>')+
+ '<label style="max-width:260px">Thêm ngày nghỉ<input type="date" id="offDate"></label>'+
+ '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+
+ '<button class="btn" onclick="addDayOff()">Thêm ngày nghỉ</button>'+
+ '<button class="btn" onclick="clearDaysOff()">Xóa hết ngày nghỉ</button>'+
+ '<button class="btn primary" onclick="saveSchedule()">Lưu giờ làm việc</button></div>'+
+ '<p class="note">Bỏ tích một ngày nghĩa là thợ nghỉ cố định ngày đó hằng tuần. Ngày nghỉ riêng dùng cho nghỉ phép, về Việt Nam, việc gia đình.</p></div>';
+ $("#onlineCfg").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  f.online_enabled=f.online_enabled==="1";f.booking_min_hours=+f.booking_min_hours;f.booking_max_days=+f.booking_max_days;
+  act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify(f)}),"Đã lưu cài đặt đặt lịch online.")};
+}
+function copyBookLink(){const el=$("#bookLink");el.select();
+ (navigator.clipboard?navigator.clipboard.writeText(el.value):Promise.reject())
+ .then(()=>toast("Đã copy link đặt lịch.")).catch(()=>{document.execCommand("copy");toast("Đã copy link đặt lịch.")})}
+function currentScheduleForm(){const days=[];
+ for(let wd=0;wd<7;wd++){if($("#schOn"+wd).checked)
+  days.push({weekday:wd,start_min:timeToMin($("#schStart"+wd).value),end_min:timeToMin($("#schEnd"+wd).value)})}
+ return days}
+function saveSchedule(extraOffs){const offs=extraOffs!==undefined?extraOffs:(db.days_off||[]).filter(x=>x.tech_id===schedTechId).map(x=>x.date_str);
+ act(()=>api("/api/techs/"+schedTechId+"/schedule",{method:"PUT",body:JSON.stringify({days:currentScheduleForm(),days_off:offs})}),"Đã lưu giờ làm việc.")}
+function addDayOff(){const v=$("#offDate").value;if(!v){alert("Chọn ngày nghỉ trước.");return}
+ const offs=(db.days_off||[]).filter(x=>x.tech_id===schedTechId).map(x=>x.date_str);
+ if(!offs.includes(v))offs.push(v);saveSchedule(offs.sort())}
+function clearDaysOff(){if(confirm("Xóa hết ngày nghỉ riêng của thợ này?"))saveSchedule([])}
 function services(){
  $("#app").innerHTML='<div class="card"><h2>Thêm dịch vụ</h2><form id="sForm">'+
  '<label>Tên dịch vụ<input name="name" required placeholder="Gel-X full set"></label>'+
@@ -275,7 +348,7 @@ function delCust(id){const c=cust(id);if(c&&confirm("Xóa khách "+c.name+"? Kh�
 
 function apptRows(list){if(!list.length)return '<p class="note">Không có lịch nào khớp.</p>';
  return '<table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th><th></th></tr>'+
- list.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td><td><button class="btn small" onclick="apptStatus(\''+a.id+'\',\'confirmed\')">Xác nhận</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'noshow\')">No-show</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'cancelled\')">Hủy</button></td></tr>').join("")+'</table>'}
+ list.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+(a.source==="online"?' <span class="pill green">Online</span>':"")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td><td><button class="btn small" onclick="apptStatus(\''+a.id+'\',\'confirmed\')">Xác nhận</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'noshow\')">No-show</button> <button class="btn small" onclick="apptStatus(\''+a.id+'\',\'cancelled\')">Hủy</button></td></tr>').join("")+'</table>'}
 function filterApptDate(v){const list=v?db.appointments.filter(a=>a.starts_at&&new Intl.DateTimeFormat("en-CA",{timeZone:me.timezone||"America/Chicago"}).format(new Date(a.starts_at))===v):db.appointments;
  $("#apptList").innerHTML=apptRows(list)}
 function custRows(list){if(!list.length)return '<p class="note">Không tìm thấy khách nào khớp.</p>';
