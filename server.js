@@ -1180,9 +1180,9 @@ function bannerPng(salon, base, opts = {}) {
       if (qr.modules[ry][rx]) rect(qx + (rx + 4) * cell, qy + (ry + 4) * cell, cell, cell, [0, 0, 0]);
   } catch (e) { /* link quá dài thì bỏ QR, vẫn còn chữ link */ }
   drawText("SCAN TO BOOK", 360, 848, 11, dark);
-  const shortLink = clean(link.replace(/^https?:\/\//, "")).slice(0, 42);
-  let linkScale = 8; while (linkScale > 4 && textWidth(shortLink, linkScale) > 580) linkScale--;
-  drawText(shortLink, 360, 936, linkScale, [90, 55, 80]);
+  const shortLink = clean(link.replace(/^https?:\/\//, "")).slice(0, 38);
+  let linkScale = 8; while (linkScale > 3 && textWidth(shortLink, linkScale) > 600) linkScale--;
+  drawText(shortLink, 365, 936, linkScale, [90, 55, 80]);
   // Đóng gói PNG: IHDR + IDAT (zlib) + IEND, CRC32 tự tính.
   const crcTable = [];
   for (let n = 0; n < 256; n++) { let c = n;
