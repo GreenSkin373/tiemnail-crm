@@ -21,9 +21,27 @@ label{font-size:13px;color:var(--muted);display:block}input,select{width:100%;ma
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:900px){.two{grid-template-columns:1fr}}
 .note{color:var(--muted);font-size:13px;line-height:1.6}.msg{background:#fff7fb;color:#2a1626;border-radius:14px;padding:12px 14px;line-height:1.5;font-size:14px;margin:8px 0}
 .err{color:var(--red);font-weight:700}.login{max-width:460px;margin:40px auto}
+
+.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.quick button{padding:16px 10px;font-size:16px;border-radius:14px}
+.alert{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;margin:6px 0;padding:13px 14px;border-radius:12px;background:var(--card2);color:var(--ink);border:1px solid var(--line);font-size:15px;cursor:pointer}
+.alert.red{border-color:var(--red)}.alert.gold{border-color:var(--gold)}.alert.green{border-color:var(--green)}
+.delta{font-size:13px;color:var(--muted);display:block;margin-top:3px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;background:var(--green);color:#10241a;font-weight:700;padding:12px 18px;border-radius:12px;display:none;z-index:50;max-width:92vw;text-align:center}
+#quickbar{display:none}
+@media(max-width:900px){
+ nav button{padding:12px 13px;font-size:15px}
+ .quick{grid-template-columns:repeat(2,1fr)}
+ main{padding:14px 12px 110px} header{padding:16px 12px 4px} nav{padding:0 12px}
+ table{font-size:13px} th,td{padding:8px 5px}
+ input,select{padding:12px;font-size:16px}
+ #quickbar{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:8px;z-index:40}
+ #quickbar button{padding:13px 4px;font-size:14px;border-radius:11px;background:var(--card2);color:var(--ink);border:1px solid var(--line);font-weight:700}
+ #quickbar button.primary{background:var(--pink);color:#2a0f20;border-color:var(--pink)}
+}
 </style></head><body>
 <header><h1>TiệmNail CRM</h1><p class="sub" id="salonLine">CRM cho tiệm nail người Việt tại Mỹ — dữ liệu lưu trên máy chủ, mỗi tiệm một tài khoản riêng.</p></header>
-<nav id="tabs"></nav><main id="app">Đang tải…</main>
+<nav id="tabs"></nav><main id="app">Đang tải…</main><div id="toast"></div><div id="quickbar"></div>
 <script>
 let token=localStorage.getItem("tn-token")||"",me=null,db=null,tab="dashboard";
 const TABS=[["dashboard","Tổng quan"],["queue","Walk-in & chia turn"],["appointments","Lịch hẹn"],["customers","Khách hàng"],["checkout","Checkout & lương"],["winback","Kéo khách lặn"],["services","Dịch vụ & giá"],["report","Báo cáo"],["staff","Nhân viên"],["audit","Nhật ký"],["account","Tài khoản"]];
@@ -36,6 +54,13 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const money=n=>"$"+Number(n||0).toLocaleString("en-US",{maximumFractionDigits:0});
 const svc=id=>db.services.find(s=>s.id===id)||{name:"—",price:0};
+function svcOptions(){const order=db.owner_home?.popular_service_ids||db.services.map(x=>x.id);
+ return order.map(id=>svc(id)).filter(x=>x.id).map(x=>'<option value="'+x.id+'">'+esc(x.name)+" · "+money(x.price)+'</option>').join("")}
+function nextSlotLocal(){const tz=me.timezone||"America/Chicago";
+ const parts=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).formatToParts(new Date());
+ const o={};parts.forEach(x=>o[x.type]=x.value);let h=+o.hour%24,mi=+o.minute;
+ mi=mi<30?30:0;if(mi===0)h+=1;if(h>=20){h=10;mi=0}
+ return o.year+"-"+o.month+"-"+o.day+"T"+String(h).padStart(2,"0")+":"+String(mi).padStart(2,"0")}
 const tech=id=>db.techs.find(t=>t.id===id);const canManage=()=>me&&me.role!=="tech";const cust=id=>db.customers.find(c=>c.id===id);
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Content-Type":"application/json",Authorization:"Bearer "+token,...(opts.headers||{})}});
  const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("Lỗi "+r.status));return data}
@@ -67,27 +92,61 @@ function showLogin(msg=""){$("#tabs").innerHTML="";
   try{const r=await api("/api/register",{method:"POST",body:JSON.stringify(f)});token=r.token;localStorage.setItem("tn-token",token);load()}catch(err){showLogin(err.message)}};
 }
 function pill(s){const m={free:["green","Rảnh"],busy:["pink","Đang làm khách"],off:["red","Nghỉ"],confirmed:["green","Đã xác nhận"],booked:["gold","Đã đặt"],done:["green","Xong"],noshow:["red","No-show"],cancelled:["red","Đã hủy"]};const x=m[s]||["",s];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
-function render(){$("#tabs").innerHTML=visibleTabs().map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
+function render(){$("#quickbar").innerHTML=me?'<button class="primary" onclick="go(\'queue\')">+ Walk-in</button><button onclick="go(\'appointments\')">Đặt lịch</button><button onclick="go(\'checkout\')">Checkout</button><button onclick="go(\'dashboard\')">Tổng quan</button>':"";
+ $("#tabs").innerHTML=visibleTabs().map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>').join("")+
  '<button onclick="logout()">Đăng xuất</button>';({dashboard,queue,appointments,customers,checkout,winback,services,report,staff,audit,account}[tab]||dashboard)()}
 function go(t){tab=t;render()}
 async function logout(){try{await api("/api/logout",{method:"POST",body:"{}"})}catch(e){}token="";localStorage.removeItem("tn-token");showLogin()}
-async function act(fn){try{await fn();await load()}catch(e){alert(e.message)}}
+function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3200)}
+async function act(fn,okMsg){try{await fn();await load();if(okMsg)toast(okMsg)}catch(e){alert(e.message)}}
 function techTable(){return '<table><tr><th>Thợ</th><th>Trạng thái</th><th>Turn hôm nay</th><th>Ăn chia</th><th></th></tr>'+
  db.techs.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+pill(t.status)+'</td><td>'+t.turns_today+'</td><td>'+t.split_pct+'/'+(100-t.split_pct)+'</td><td>'+(canManage()?'<button class="btn small" onclick="editTech(\''+t.id+'\')">Sửa</button> <button class="btn small" onclick="delTech(\''+t.id+'\')">Xóa</button>':"")+'</td></tr>').join("")+'</table>'}
-function dashboard(){const d=db.dashboard;
- $("#app").innerHTML='<div class="grid">'+
- '<div class="card kpi"><b>'+money(d.revenue)+'</b><span>Doanh thu hôm nay ('+d.bills+' bill)</span></div>'+
- '<div class="card kpi"><b>'+money(d.tips)+'</b><span>Tiền tip hôm nay</span></div>'+
- '<div class="card kpi"><b>'+d.waiting+'</b><span>Walk-in đang chờ chia turn</span></div>'+
- '<div class="card kpi"><b>'+d.lapsed+'</b><span>Khách lặn từ 45 ngày</span></div></div>'+
- '<div class="two"><div class="card"><h2>Lịch sắp tới ('+d.upcoming+')</h2>'+apptTable(db.appointments.filter(a=>["booked","confirmed"].includes(a.status)))+'</div>'+
- '<div class="card"><h2>Thợ và turn hôm nay</h2>'+techTable()+'</div></div>'+
- '<div class="card"><h2>Dữ liệu của tiệm</h2><p class="note">Dữ liệu lưu trên máy chủ SQLite, tách riêng theo tiệm, đăng nhập mới xem được. Tin nhắn đang ở trạng thái xếp hàng; gửi SMS thật cần nối Twilio + A2P 10DLC bằng EIN của tiệm.</p>'+
- '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="exportCSV()">Xuất CSV khách hàng</button>'+
+function deltaText(now,prev,label){if(!prev)return '<span class="delta">'+label+': chưa có số</span>';
+ const d=Math.round((now-prev)/prev*100);return '<span class="delta">'+label+' '+money(prev)+' ('+(d>=0?"+":"")+d+'%)</span>'}
+function dashboard(){const d=db.dashboard,o=db.owner_home;
+ if(!o){$("#app").innerHTML='<div class="card"><h2>Hôm nay ở tiệm</h2><p class="note">'+d.waiting+' khách đang chờ · '+d.upcoming+' lịch sắp tới.</p></div>'+
+  '<div class="card"><h2>Thợ và turn hôm nay</h2>'+techTable()+'</div>';return}
+ const todayAppts=db.appointments.filter(a=>a.starts_at&&["booked","confirmed"].includes(a.status)&&
+   new Intl.DateTimeFormat("en-CA",{timeZone:me.timezone||"America/Chicago"}).format(new Date(a.starts_at))===
+   new Intl.DateTimeFormat("en-CA",{timeZone:me.timezone||"America/Chicago"}).format(new Date()));
+ $("#app").innerHTML=
+ '<div class="quick"><button class="btn primary" onclick="go(\'queue\')">+ Walk-in'+(o.waiting?" ("+o.waiting+" chờ)":"")+'</button>'+
+ '<button class="btn" onclick="go(\'appointments\')">Đặt lịch</button>'+
+ '<button class="btn" onclick="go(\'checkout\')">Checkout</button>'+
+ '<button class="btn" onclick="go(\'winback\')">Kéo khách lặn'+(o.lapsed?" ("+o.lapsed+")":"")+'</button></div>'+
+ '<div class="grid">'+
+ '<div class="card kpi"><b>'+money(o.today.revenue)+'</b><span>Doanh thu hôm nay · '+o.today.bills+' bill · ticket TB '+money(o.today.avg_ticket)+'</span>'+
+ deltaText(o.today.revenue,o.yesterday.revenue,"Hôm qua")+deltaText(o.today.revenue,o.same_weekday_last_week.revenue,"Cùng thứ tuần trước")+'</div>'+
+ '<div class="card kpi"><b>'+money(o.today.tips)+'</b><span>Tiền tip hôm nay</span>'+deltaText(o.today.tips,o.yesterday.tips,"Hôm qua")+'</div>'+
+ '<div class="card kpi"><b>'+o.chairs.busy+' bận · '+o.chairs.free+' trống</b><span>Ghế đang dùng '+o.chairs.busy_pct+'%'+(o.chairs.off?" · "+o.chairs.off+" thợ nghỉ":"")+'</span></div>'+
+ '<div class="card kpi"><b>'+o.today_appointments+' lịch hôm nay</b><span>'+o.unconfirmed+' chưa xác nhận · '+o.waiting+' walk-in đang chờ'+(o.longest_wait_mins?" (lâu nhất "+o.longest_wait_mins+" phút)":"")+'</span></div></div>'+
+ (o.sample_note?'<p class="note">'+esc(o.sample_note)+'</p>':"")+
+ '<div class="card"><h2>Việc cần xử lý</h2>'+
+ (o.alerts.length?o.alerts.map(a=>'<button class="alert '+a.level+'" onclick="go(\''+a.tab+'\')"><span>'+esc(a.text)+'</span><b>Xử lý →</b></button>').join("")
+  :'<p class="note">Không có việc tồn đọng. Tiệm đang chạy êm.</p>')+'</div>'+
+ '<div class="two"><div class="card"><h2>Lịch hôm nay ('+todayAppts.length+')</h2>'+apptTable(todayAppts)+
+ '<h2 style="margin-top:16px">Khách đang chờ ('+db.queue.length+')</h2>'+
+ (db.queue.length?db.queue.map(q=>{const sg=suggest(q);return '<p><b>'+esc(q.customer_name)+'</b> · '+svc(q.service_id).name+' · chờ '+q.wait_mins+' phút '+
+   (sg?'<button class="btn small primary" onclick="assignTurn(\''+q.id+'\')">Giao cho '+esc(sg.name)+'</button>':'<span class="pill red">Chưa có thợ rảnh</span>')+'</p>'}).join("")
+  :'<p class="note">Không có khách chờ.</p>')+'</div>'+
+ '<div class="card"><h2>Thợ đang rảnh</h2>'+
+ (o.free_techs.length?'<table><tr><th>Thợ</th><th>Turn hôm nay</th><th>Rảnh từ</th></tr>'+
+  o.free_techs.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+t.turns_today+'</td><td>'+(t.idle_mins===null?"—":t.idle_mins+" phút")+'</td></tr>').join("")+'</table>'
+  :'<p class="note">Không thợ nào rảnh.</p>')+
+ '<h2 style="margin-top:16px">Khách quen sắp đến chu kỳ đặt lại</h2>'+
+ (o.rebook_due.length?'<table><tr><th>Khách</th><th>Lần cuối</th><th>Chu kỳ</th><th></th></tr>'+
+  o.rebook_due.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td>'+c.last_visit_days+' ngày</td><td>'+c.cycle_days+' ngày</td><td>'+
+   (c.sms_opt_in?'<button class="btn small" onclick="queueWinback(\''+c.id+'\')">Xếp tin nhắc</button>':'<span class="pill red">Chưa opt-in</span>')+'</td></tr>').join("")+'</table>'
+  :'<p class="note">Chưa khách nào sắp đến chu kỳ.</p>')+'</div></div>'+
+ '<div class="card"><h2>Lương thợ hôm nay · 7 ngày qua</h2><table><tr><th>Thợ</th><th>Bill hôm nay</th><th>Nhận hôm nay</th><th>Bill 7 ngày</th><th>Nhận 7 ngày</th></tr>'+
+ o.payroll_today.map((x,i)=>'<tr><td><b>'+esc(x.name)+'</b> '+x.split_pct+'/'+(100-x.split_pct)+'</td><td>'+x.bills+'</td><td><b>'+money(x.pay)+'</b></td><td>'+o.payroll_week[i].bills+'</td><td>'+money(o.payroll_week[i].pay)+'</td></tr>').join("")+'</table>'+
+ '<p class="note">Nhận = phần ăn chia tiền dịch vụ + tip. Số chi tiết xem tab Báo cáo.</p></div>'+
+ '<div class="card"><h2>Cài đặt tiệm</h2><div style="display:flex;gap:8px;flex-wrap:wrap">'+
+ '<button class="btn" onclick="exportCSV()">Xuất CSV khách hàng</button>'+
  '<button class="btn" onclick="runReminders()">Chạy nhắc hẹn ngay</button>'+
  '<select id="tzSel" style="width:auto;margin:0">'+["America/New_York","America/Chicago","America/Denver","America/Phoenix","America/Los_Angeles","Pacific/Honolulu"].map(z=>'<option '+(me.timezone===z?"selected":"")+'>'+z+'</option>').join("")+'</select>'+
  '<button class="btn" onclick="saveTz()">Lưu múi giờ tiệm</button></div>'+
- '<p class="note">Máy chủ tự kiểm tra mỗi phút: tin xác nhận khi đặt lịch, nhắc trước 48 giờ và 24 giờ, mỗi tin chỉ xếp đúng một lần. Chỉ khách đã đồng ý nhận tin mới được xếp tin.</p></div>'}
+ '<p class="note">Tin nhắn đang xếp hàng trên máy chủ; gửi SMS thật cần Twilio + A2P 10DLC bằng EIN của tiệm. Chỉ khách đã đồng ý nhận tin mới được xếp tin.</p></div>'}
 function apptTable(list){if(!list.length)return '<p class="note">Chưa có lịch nào.</p>';
  return '<table><tr><th>Khách</th><th>Dịch vụ</th><th>Thợ</th><th>Thời gian</th><th>Cọc</th><th>Trạng thái</th></tr>'+
  list.map(a=>'<tr><td>'+esc(a.walkin_name||cust(a.customer_id)?.name||"—")+'</td><td>'+svc(a.service_id).name+'</td><td>'+esc(tech(a.tech_id)?.name||"Chưa xếp")+'</td><td>'+esc(a.when_text)+'</td><td>'+money(a.deposit)+'</td><td>'+pill(a.status)+'</td></tr>').join("")+'</table>'}
@@ -97,7 +156,7 @@ function suggest(q){const free=db.techs.filter(t=>t.status==="free");
 function queue(){
  $("#app").innerHTML='<div class="card"><h2>Thêm khách walk-in</h2><form id="qForm">'+
  '<label>Tên khách<input name="customer_name" required placeholder="Walk-in: ..."></label>'+
- '<label>Dịch vụ<select name="service_id">'+db.services.map(s=>'<option value="'+s.id+'">'+s.name+" · "+money(s.price)+'</option>').join("")+'</select></label>'+
+ '<label>Dịch vụ<select name="service_id">'+svcOptions()+'</select></label>'+
  '<label>Chỉ định thợ<select name="request_tech_id"><option value="">Ai cũng được — chia công bằng</option>'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Thêm vào hàng chờ</button></label></form>'+
  '<p class="note">Máy chủ tự đề xuất thợ rảnh, làm được dịch vụ, ít turn nhất. Giao turn là một giao dịch nguyên tử trên máy chủ, hai lễ tân bấm cùng lúc không giao trùng.</p></div>'+
@@ -108,19 +167,19 @@ function queue(){
  db.techs.map(t=>'<button class="btn small" onclick="cycleTech(\''+t.id+'\',\''+t.status+'\')">'+esc(t.name)+': '+t.status+'</button>').join(" ")+'</p>'+
  '<form id="tForm"><label>Tên thợ mới<input name="name" required></label><label>Ăn chia % cho thợ<input name="split_pct" type="number" value="60" min="10" max="90"></label>'+
  '<label>&nbsp;<button class="btn" style="width:100%">Thêm thợ</button></label></form></div>';
- $("#qForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/queue",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}))};
+ $("#qForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/queue",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã thêm khách vào hàng chờ.")};
  $("#tForm").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.skills=db.services.map(s=>s.id);
   act(()=>api("/api/techs",{method:"POST",body:JSON.stringify(f)}))};
 }
-function assignTurn(id){act(()=>api("/api/queue/"+id+"/assign",{method:"POST",body:"{}"}))}
+function assignTurn(id){act(()=>api("/api/queue/"+id+"/assign",{method:"POST",body:"{}"}),"Đã giao turn.")}
 function cycleTech(id,s){const next=s==="free"?"busy":s==="busy"?"off":"free";
  act(()=>api("/api/techs/"+id+"/status",{method:"PATCH",body:JSON.stringify({status:next})}))}
 function appointments(){
  $("#app").innerHTML='<div class="card"><h2>Đặt lịch mới</h2><form id="aForm">'+
  '<label>Khách<select name="customer_id">'+db.customers.map(c=>'<option value="'+c.id+'">'+esc(c.name)+'</option>').join("")+'</select></label>'+
- '<label>Dịch vụ<select name="service_id">'+db.services.map(s=>'<option value="'+s.id+'">'+s.name+" · "+money(s.price)+'</option>').join("")+'</select></label>'+
+ '<label>Dịch vụ<select name="service_id">'+svcOptions()+'</select></label>'+
  '<label>Thợ<select name="tech_id"><option value="">Chưa xếp</option>'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")+'</select></label>'+
- '<label>Ngày giờ hẹn (giờ của tiệm)<input name="starts_local" type="datetime-local" required></label>'+
+ '<label>Ngày giờ hẹn (giờ của tiệm)<input name="starts_local" type="datetime-local" required value="'+nextSlotLocal()+'"></label>'+
  '<label>Cọc (USD)<input name="deposit" type="number" min="0" value="0"></label>'+
  '<label>&nbsp;<button class="btn primary" style="width:100%">Lưu lịch hẹn</button></label></form>'+
  '<p class="note">Giờ hẹn lưu theo mốc thời gian thật và hiển thị theo múi giờ của tiệm. Thợ đã có khách trùng giờ sẽ bị máy chủ chặn. Đặt xong hệ thống tự xếp tin xác nhận, nhắc 48 giờ và 24 giờ cho khách đã đồng ý nhận tin.</p></div>'+
@@ -129,7 +188,9 @@ function appointments(){
   f.starts_at=zonedToEpoch(f.starts_local,me.timezone||'America/Chicago');delete f.starts_local;
   act(()=>api("/api/appointments",{method:"POST",body:JSON.stringify(f)}))};
 }
-function apptStatus(id,s){act(()=>api("/api/appointments/"+id,{method:"PATCH",body:JSON.stringify({status:s})}))}
+function apptStatus(id,s){const label={confirmed:"xác nhận lịch này",noshow:"đánh dấu khách no-show",cancelled:"hủy lịch này"}[s]||s;
+ if(s!=="confirmed"&&!confirm("Anh/chị chắc muốn "+label+"?"))return;
+ act(()=>api("/api/appointments/"+id,{method:"PATCH",body:JSON.stringify({status:s})}),"Đã "+label+".")}
 function customers(){
  $("#app").innerHTML='<div class="card"><h2>Thêm khách hàng</h2><form id="cForm">'+
  '<label>Tên khách<input name="name" required></label><label>Số điện thoại<input name="phone"></label>'+
@@ -146,7 +207,7 @@ function checkout(){
  '<label>Khách quen (chọn để cập nhật lịch sử + xếp tin review)<select name="customer_id" id="kCust"><option value="">Walk-in / khách mới</option>'+db.customers.map(c=>'<option value="'+c.id+'">'+esc(c.name)+(c.phone?" · "+esc(c.phone):"")+'</option>').join("")+'</select></label>'+
  '<label>Tên khách<input name="customer_name" id="kName" required></label>'+
  '<label>Thợ<select name="tech_id">'+db.techs.map(t=>'<option value="'+t.id+'">'+esc(t.name)+" ("+t.split_pct+"/"+(100-t.split_pct)+")</option>").join("")+'</select></label>'+
- '<label>Dịch vụ<select name="service_id" id="kSvc">'+db.services.map(s=>'<option value="'+s.id+'">'+s.name+" · "+money(s.price)+'</option>').join("")+'</select></label>'+
+ '<label>Dịch vụ<select name="service_id" id="kSvc">'+svcOptions()+'</select></label>'+
  '<label>Tiền dịch vụ<input name="amount" id="kAmt" type="number" min="0" value="'+(db.services[0]?.price||0)+'"></label>'+
  '<label>Tiền tip<input name="tip" type="number" min="0" value="10"></label>'+
  '<label>Thanh toán<select name="pay_method"><option value="card">Thẻ</option><option value="cash">Tiền mặt</option></select></label>'+
@@ -159,7 +220,7 @@ function checkout(){
  '<p class="note">CRM minh bạch số liệu; W-2/1099, bao lương và thuế theo bang nối payroll/CPA của tiệm.</p></div></div>';
  $("#kSvc").onchange=e=>{$("#kAmt").value=svc(e.target.value).price};
  $("#kCust").onchange=e=>{const c=db.customers.find(x=>x.id===e.target.value);if(c)$("#kName").value=c.name};
- $("#kForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/tickets",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}))};
+ $("#kForm").onsubmit=e=>{e.preventDefault();act(()=>api("/api/tickets",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}),"Đã tính tiền xong.")};
 }
 function winback(){const lapsed=db.customers.filter(c=>c.last_visit_days>=45);
  $("#app").innerHTML='<div class="card"><h2>Kéo khách lặn từ 45 ngày ('+lapsed.length+')</h2>'+
@@ -274,7 +335,7 @@ function account(){
 }
 function runReminders(){act(async()=>{const r=await api("/api/reminders/run",{method:"POST",body:"{}"});alert("Đã xếp thêm "+r.queued+" tin nhắc hẹn.")})}
 function saveTz(){act(()=>api("/api/salon",{method:"PATCH",body:JSON.stringify({timezone:$("#tzSel").value})}))}
-function queueWinback(id){act(()=>api("/api/winback/"+id,{method:"POST",body:"{}"}))}
+function queueWinback(id){act(()=>api("/api/winback/"+id,{method:"POST",body:"{}"}),"Đã xếp tin kéo khách lại.")}
 async function exportCSV(){const r=await fetch("/api/export/customers.csv",{headers:{Authorization:"Bearer "+token}});
  if(!r.ok){alert("Không xuất được CSV.");return}
  const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download="customers.csv";a.click()}

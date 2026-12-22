@@ -62,6 +62,7 @@ addColumn("tickets", "customer_id", "customer_id TEXT DEFAULT ''");
 addColumn("tickets", "voided_at", "voided_at TEXT");
 addColumn("tickets", "void_reason", "void_reason TEXT DEFAULT ''");
 addColumn("techs", "turns_date", "turns_date TEXT DEFAULT ''");
+addColumn("techs", "status_since", "status_since INTEGER");
 db.exec("CREATE INDEX IF NOT EXISTS idx_audit_salon ON audit_log(salon_id, created_at DESC)");
 
 const id = (p) => p + crypto.randomBytes(8).toString("hex");
@@ -258,7 +259,65 @@ function salonState(salonId, role) {
       lapsed: customers.filter(c => c.last_visit_days >= 45).length,
       upcoming: appointments.filter(a => ["booked", "confirmed"].includes(a.status)).length,
     } };
-  if (role !== "tech") state.payroll = payroll; // thợ không xem lương người khác
+
+  // --- v0.8: màn hình chủ — số liệu 5 giây, việc cần xử lý, so sánh kỳ ---
+  const tz = salonRow?.timezone || "America/Chicago";
+  const dayKey = (ms) => salonDateStr(tz, ms);
+  const sumDay = (key) => { const list = liveTickets.filter(k => dayKey(Date.parse(k.created_at)) === key);
+    return { revenue: list.reduce((a,k)=>a+k.amount,0), tips: list.reduce((a,k)=>a+k.tip,0), bills: list.length }; };
+  const today = sumDay(todayStr);
+  const yesterday = sumDay(dayKey(Date.now() - 86400000));
+  const sameWeekday = sumDay(dayKey(Date.now() - 7*86400000));
+  const weekTickets = liveTickets.filter(k => Date.parse(k.created_at) >= Date.now() - 7*86400000);
+  const payrollOf = (list) => techs.map(t => { const mine = list.filter(k=>k.tech_id===t.id);
+    const sales = mine.reduce((a,k)=>a+k.amount,0), tip = mine.reduce((a,k)=>a+k.tip,0);
+    const commission = sales*t.split_pct/100;
+    return { tech_id:t.id, name:t.name, split_pct:t.split_pct, bills:mine.length, sales, tip, commission, pay:commission+tip }; });
+  const activeTechs = techs.filter(t=>t.status!=="off");
+  const busyTechs = techs.filter(t=>t.status==="busy");
+  const freeTechs = techs.filter(t=>t.status==="free")
+    .map(t=>({ id:t.id, name:t.name, turns_today:t.turns_today,
+      idle_mins: t.status_since ? Math.max(0, Math.round((Date.now()-t.status_since)/60000)) : null }))
+    .sort((a,b)=>(b.idle_mins??-1)-(a.idle_mins??-1) || a.turns_today-b.turns_today);
+  const todayAppts = appointments.filter(a=>a.starts_at && dayKey(a.starts_at)===todayStr && ["booked","confirmed"].includes(a.status));
+  const unconfirmed = appointments.filter(a=>a.status==="booked" && a.starts_at && a.starts_at > Date.now() - 3600000);
+  const noshow7 = appointments.filter(a=>a.status==="noshow" && a.starts_at && a.starts_at >= Date.now()-7*86400000).length;
+  const queuedMsgs = messages.filter(m=>m.status==="queued").length;
+  // khách quen sắp đến chu kỳ đặt lại: chu kỳ lấy từ dịch vụ bill gần nhất, mặc định 21 ngày
+  const cycleByService = Object.fromEntries(services.map(x=>[x.id, x.cycle_days||21]));
+  const lastCycle = {};
+  for (const k of liveTickets) if (k.customer_id && !(k.customer_id in lastCycle)) lastCycle[k.customer_id] = cycleByService[k.service_id] || 21;
+  const rebookDue = customers.filter(c=>c.last_visit_days < 45)
+    .map(c=>{ const cycle = lastCycle[c.id] || 21; return { id:c.id, name:c.name, phone:c.phone, sms_opt_in:c.sms_opt_in,
+      last_visit_days:c.last_visit_days, cycle_days:cycle, due_in_days: cycle - c.last_visit_days }; })
+    .filter(c=>c.due_in_days <= 3).sort((a,b)=>a.due_in_days-b.due_in_days).slice(0,8);
+  const svcCount = {};
+  for (const k of liveTickets) svcCount[k.service_id] = (svcCount[k.service_id]||0)+1;
+  const popularServiceIds = [...services].sort((a,b)=>(svcCount[b.id]||0)-(svcCount[a.id]||0)).map(x=>x.id);
+  const alerts = [];
+  if (queue.length) alerts.push({ level: queue.some(q=>q.wait_mins>=15)?"red":"gold", tab:"queue",
+    text: queue.length + " khách walk-in đang chờ" + (queue[0] ? " · chờ lâu nhất " + Math.max(...queue.map(q=>q.wait_mins)) + " phút" : "") });
+  if (unconfirmed.length) alerts.push({ level:"gold", tab:"appointments", text: unconfirmed.length + " lịch hẹn chưa xác nhận" });
+  if (state.dashboard.lapsed) alerts.push({ level:"gold", tab:"winback", text: state.dashboard.lapsed + " khách lặn từ 45 ngày cần kéo lại" });
+  if (rebookDue.length) alerts.push({ level:"green", tab:"customers", text: rebookDue.length + " khách quen sắp đến chu kỳ đặt lại" });
+  if (queuedMsgs) alerts.push({ level:"gold", tab:"winback", text: queuedMsgs + " tin đang chờ gửi (chưa nối SMS thật)" });
+  if (noshow7) alerts.push({ level:"red", tab:"appointments", text: noshow7 + " no-show trong 7 ngày qua" });
+  if (freeTechs.length && !queue.length) alerts.push({ level:"green", tab:"queue",
+    text: freeTechs.length + " thợ đang rảnh, chưa có khách chờ — ghế trống giờ thấp điểm" });
+  state.owner_home = {
+    today: { ...today, avg_ticket: today.bills ? today.revenue/today.bills : 0 },
+    yesterday, same_weekday_last_week: sameWeekday,
+    chairs: { busy: busyTechs.length, free: freeTechs.length, off: techs.length-activeTechs.length,
+      busy_pct: activeTechs.length ? Math.round(busyTechs.length/activeTechs.length*100) : 0 },
+    waiting: queue.length, longest_wait_mins: queue.length ? Math.max(...queue.map(q=>q.wait_mins)) : 0,
+    today_appointments: todayAppts.length, unconfirmed: unconfirmed.length, noshow_7d: noshow7,
+    lapsed: state.dashboard.lapsed, queued_messages: queuedMsgs,
+    free_techs: freeTechs, rebook_due: rebookDue, alerts,
+    popular_service_ids: popularServiceIds,
+    payroll_today: payrollOf(todayTickets), payroll_week: payrollOf(weekTickets),
+    sample_note: liveTickets.length < 10 ? "Dữ liệu còn ít ("+liveTickets.length+" bill) — số so sánh chỉ để tham khảo." : "",
+  };
+  if (role === "tech") { delete state.owner_home; } else state.payroll = payroll; // thợ không xem lương người khác
   return state;
 }
 function suggestTech(salonId, serviceId, requestTechId) {
@@ -289,7 +348,7 @@ const handler = async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
       return res.end(fs.readFileSync(path.join(__dirname, "public", "index.html")));
     }
-    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "0.7.0" });
+    if (p === "/api/health") return json(res, 200, { ok: true, service: "tiemnail-crm", version: "0.8.0" });
 
     if (p === "/api/register" && req.method === "POST") {
       const b = await readBody(req);
@@ -483,7 +542,7 @@ const handler = async (req, res) => {
     m = p.match(/^\/api\/techs\/([^/]+)\/status$/);
     if (m && req.method === "PATCH") {
       if (!["free", "busy", "off"].includes(b.status)) return json(res, 400, { error: "Trạng thái không hợp lệ." });
-      const r = db.prepare("UPDATE techs SET status=? WHERE id=? AND salon_id=?").run(b.status, m[1], S);
+      const r = db.prepare("UPDATE techs SET status=?, status_since=? WHERE id=? AND salon_id=?").run(b.status, Date.now(), m[1], S);
       return r.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: "Không thấy thợ." });
     }
     if (p === "/api/customers" && req.method === "POST") {
@@ -546,7 +605,7 @@ const handler = async (req, res) => {
       if (!t) return json(res, 409, { error: "Chưa có thợ rảnh phù hợp để giao turn." });
       db.exec("BEGIN");
       try {
-        db.prepare("UPDATE techs SET turns_today=turns_today+1, status='busy' WHERE id=?").run(t.id);
+        db.prepare("UPDATE techs SET turns_today=turns_today+1, status='busy', status_since=? WHERE id=?").run(Date.now(), t.id);
         db.prepare("DELETE FROM queue WHERE id=?").run(q.id);
         const svcRow = db.prepare("SELECT mins FROM services WHERE id=?").get(q.service_id);
         db.prepare(`INSERT INTO appointments(id,salon_id,customer_id,walkin_name,service_id,tech_id,when_text,starts_at,ends_at,status,deposit,created_at)
@@ -572,7 +631,7 @@ const handler = async (req, res) => {
         db.prepare(`INSERT INTO tickets(id,salon_id,customer_name,tech_id,service_id,amount,tip,pay_method,created_at,customer_id)
           VALUES(?,?,?,?,?,?,?,?,?,?)`).run(tid, S, b.customer_name, b.tech_id, b.service_id,
           amount, tip, b.pay_method === "cash" ? "cash" : "card", now(), customer ? customer.id : "");
-        db.prepare("UPDATE techs SET status='free' WHERE id=?").run(b.tech_id);
+        db.prepare("UPDATE techs SET status='free', status_since=? WHERE id=?").run(Date.now(), b.tech_id);
         if (customer) db.prepare(`UPDATE customers SET visits=visits+1, spent=spent+?, last_visit_at=?, last_visit_days=0 WHERE id=?`)
           .run(amount, Date.now(), customer.id);
         db.exec("COMMIT");
